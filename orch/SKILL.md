@@ -1,0 +1,85 @@
+---
+name: orch
+description: The orchestrator's tool for coding agents in Herdr - one command to see every agent's state, dispatch work (open a tab, start Claude Code / Codex / omp, send the task), send follow-ups, collect results (and post them to Slack), and retire agents with a handoff. Use when the orchestrator dispatches work, checks on agents or collects results. Needs HERDR_ENV=1.
+---
+
+# orch: dispatch work in Herdr and collect the results
+
+`orch` is a thin script around the `herdr` CLI (Python standard library only). The fixed steps live in the script;
+each call only gives what changes (project, name, task).
+
+```bash
+O=~/.claude/skills/orch/orch
+$O status [--json]                    # every agent: state, pane, name, kind, workspace, title; blocked first
+$O dispatch --project ~/code/X --name x-fix --prompt "task"      # or --prompt-file F
+$O prompt x-fix "follow-up"           # another task for a running agent
+$O collect x-fix [y-fix ...] [--slack] [--timeout SEC] [--lines N]
+$O ctx x-fix                          # the agent's context usage (a percentage)
+$O retire x-fix                       # /handoff -> check the new HANDOVER file -> close the agent's pane
+$O --machine LABEL <any of the above> # the same for agents on a machine saved in Herdr (`herdr machine list`)
+```
+
+## Agent lifecycle
+
+Rule: **one new agent per new piece of work.** When an agent is done:
+
+| Situation | Do |
+|---|---|
+| New work, **unrelated** to what the old agent did | `orch retire old` -> `orch dispatch` a new one |
+| **Related** work, but `orch ctx old` > 50 | `orch retire old` -> `orch dispatch --load-handover ...` (the new agent first reads the handoff just written) |
+| **Related** work and `orch ctx old` <= 50 | `orch prompt old "new work"`, in the same session |
+| No new work | `orch retire old` |
+
+- Whether work is related is the orchestrator's call; the script only does the fixed steps.
+- `retire` is careful:
+  - It refuses an agent that is still working.
+  - When `/handoff` needs the user's approval (global memory or permissions), the agent stops at the question.
+    `retire` then exits 2, leaves the agent open and prints its screen: pass the question on to the user.
+  - Without a new `handoffs/HANDOVER_*.md` from this run it also leaves the agent open.
+- `retire` and `--load-handover` run the skills `handoff` and `load-handover`, which you provide: `handoff` must
+  write `handoffs/HANDOVER_*.md` in the project. omp runs them as `/skill:handoff` and `/skill:load-handover` (omp's
+  own `/handoff` only compacts the session in place and writes no file). Codex has no way to run them yet; the script
+  refuses, and you handle that agent by hand.
+- Retire only the agents you dispatched (they are in `dispatch.jsonl`); touch other agents only when the user says so.
+
+## What dispatch does
+
+1. Finds the project's workspace (by `checkout_path`, then by a pane's cwd). If there is one, it opens a new tab in
+   it; if not, it creates a workspace for the project directory.
+2. Starts the agent: Claude Code by default, with `--model`/`--effort` from `ORCH_CLAUDE_MODEL`/`ORCH_CLAUDE_EFFORT`
+   when they are set. What the user asks for wins:
+   - `--model` / `--effort` apply to Claude only.
+   - Codex and omp: `--kind codex|omp`, their own flags with `--agent-arg=<flag>` (repeatable).
+3. On the first start in a folder, Claude asks whether to trust it. The script accepts only for projects inside
+   `ORCH_TRUSTED_DIRS` (default `~/code`); anywhere else it stops for a human.
+4. Sends the task with a rules footer appended (`prompts/footer.txt`, or the file in `ORCH_FOOTER_FILE`). Leave it
+   out with `--no-footer`.
+5. Returns only when the agent has really started, then appends a line to `dispatch.jsonl` in the state directory
+   (default `~/.local/state/orchestrator/`).
+
+## Pitfalls (all found in real runs)
+
+- **Right after a prompt, the agent still shows its previous state** (idle, or done from the last turn). A
+  `herdr agent wait` at that moment returns at once, and `collect` gets the old answer. `orch dispatch/prompt` wait
+  until `state_change_seq` changes, so send follow-ups with `orch prompt`, not a bare `herdr agent prompt`.
+- A follow-up to an agent that is working goes into its current turn, and its state does not change for it. So
+  `orch prompt` sends it without waiting and prints "delivered while it was working".
+- `collect` reads the last 400 rows and keeps only what is between the last prompt and the input box. On a short
+  transcript the last rows are blank, so reading only the last N rows finds nothing.
+- A blocked agent's screen can only be read as it is (`--source visible`). When you see a question, find out what it
+  asks; if it is not yours to answer, pass it on to the user.
+- On a flaky network Claude ends a turn early with "API Error: Connection lost mid-response", and Herdr shows done.
+  `collect` then sends "continue from where it stopped" (`prompts/resume.txt`), at most 3 times.
+- Claude can run `/load-handover` as a background agent (`◯ load-handover  Reading …` under the input box) while
+  the main screen looks idle. `dispatch --load-handover` waits until that row is gone (at most an hour) before it
+  sends the task.
+- `collect --slack` posts each summary as a code block to `ORCH_SLACK_CHANNEL` (default `#orchestrator`) with the
+  slack-dm skill.
+- An agent saying it is done is not proof. Check the result yourself before you report: service state, git log, curl.
+
+## Other machines (`--machine`)
+
+- Save the machine in Herdr first (`herdr machine list` shows the labels).
+- `--project` is an absolute path on that machine.
+- `retire` checks the handoff file over ssh to the machine's target.
+- Folder trust on that machine: an `ORCH_TRUSTED_DIRS` entry `~/code` matches `/home/<any user>/code/`.

@@ -1,0 +1,238 @@
+#!/usr/bin/env python3
+"""Slack messages between a coding agent and its human, sent by a Slack bot.
+
+The `slack-dm` wrapper next to this file feeds it to python3 on stdin, here or on another host over ssh, so this
+file is the only copy and nothing has to be installed on that host. Usage:
+    python3 - <channel> <who> post <base64 text> < slack_dm.py     # send one message, print "#<n> <ts>"
+    python3 - <channel> <who> upload-dir < slack_dm.py             # print the upload directory, creating it
+    python3 - <channel> <who> upload <name> <base64 text> < slack_dm.py
+                                     # share <upload directory>/<name> with the text as its message, then delete it
+    python3 - <channel> <who> peek < slack_dm.py                   # the human's new messages as JSON lines, then
+                                                                   # {"cursor": ts}; nothing is marked read yet
+    python3 - <channel> <who> ack <ts> < slack_dm.py               # mark everything up to ts read
+    python3 - - <who> channels < slack_dm.py                       # list the channels the bot is in
+<channel> is "dm" (the bot's DM with the human), a channel ID, or #name. Each channel has its own state file, so
+agents on different channels never take each other's messages. <who> names the poller: a second poller on the
+same channel is refused while the first one polled in the last LEASE seconds.
+Every message posted to a channel starts with "#<n>", a per-channel sequence number kept in the state file, so
+the human can answer several messages at once as "<n>.<question>.<option>" (e.g. 20.3.A); "{N}" in the text
+becomes that number.
+
+Settings are read on the machine this runs on: the environment wins, then NAME=value lines in $SLACK_DM_CONFIG
+(default ~/.config/slack-dm/config).
+    SLACK_DM_USER        the human's Slack member ID (required)
+    SLACK_DM_TOKEN_CMD   a shell command that prints the bot token; without it the token is read from
+    SLACK_DM_TOKEN_FILE  (default ~/.config/slack-dm/token)
+    SLACK_DM_STATE_DIR   state files, the message log and the upload directory (default ~/.local/state/slack-dm)
+"""
+import base64, fcntl, functools, json, os, signal, subprocess, sys, time, urllib.parse, urllib.request
+
+HOME = os.path.expanduser("~")
+CONFIG_DIR = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.join(HOME, ".config"), "slack-dm")
+CONFIG = os.environ.get("SLACK_DM_CONFIG") or os.path.join(CONFIG_DIR, "config")
+LEASE = 120
+
+
+def read_config(path):
+    """NAME=value lines; lines starting with # are comments, one pair of quotes around a value is dropped."""
+    try:
+        with open(path) as f:
+            lines = f.readlines()
+    except FileNotFoundError:
+        return {}
+    conf = {}
+    for line in lines:
+        name, sep, value = line.partition("=")
+        name, value = name.strip(), value.strip()
+        if not sep or name.startswith("#"):
+            continue
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+            value = value[1:-1]
+        conf[name] = value
+    return conf
+
+
+FILE_CONFIG = read_config(CONFIG)
+
+
+def setting(name, default=""):
+    """The environment wins, then the config file, then default."""
+    return os.environ.get(name) or FILE_CONFIG.get(name) or default
+
+
+USER = setting("SLACK_DM_USER")
+STATE_HOME = os.environ.get("XDG_STATE_HOME") or os.path.join(HOME, ".local", "state")
+DIR = os.path.expanduser(setting("SLACK_DM_STATE_DIR", os.path.join(STATE_HOME, "slack-dm")))
+UPLOADS = os.path.join(DIR, "uploads")
+LOG = os.path.join(DIR, "dm.log")
+API = setting("SLACK_DM_API", "https://slack.com/api/")
+
+
+@functools.lru_cache(maxsize=None)
+def token():
+    """Read once per run, so a rotated token is picked up by the next call."""
+    cmd = setting("SLACK_DM_TOKEN_CMD")
+    if cmd:
+        # A password manager waiting for a passphrase would otherwise hang every call while the human is away. The
+        # command gets its own process group, so a timeout kills its children too; one left alive would hold our
+        # stderr open, and the caller would still wait.
+        p = subprocess.Popen(cmd, shell=True, stdout=subprocess.PIPE, text=True, start_new_session=True)
+        try:
+            out, _ = p.communicate(timeout=30)
+        except subprocess.TimeoutExpired:
+            os.killpg(p.pid, signal.SIGKILL)
+            raise SystemExit("SLACK_DM_TOKEN_CMD did not finish within 30 s")
+        if p.returncode:
+            raise SystemExit(f"SLACK_DM_TOKEN_CMD exited with {p.returncode}")
+        value = out.strip()
+    else:
+        path = os.path.expanduser(setting("SLACK_DM_TOKEN_FILE", os.path.join(CONFIG_DIR, "token")))
+        try:
+            with open(path) as f:
+                value = f.read().strip()
+        except FileNotFoundError:
+            raise SystemExit(f"no Slack bot token: put it in {path} (chmod 600) or set SLACK_DM_TOKEN_CMD")
+    if not value:
+        raise SystemExit("the Slack bot token is empty")
+    return value
+
+
+def api(method, **params):
+    data = urllib.parse.urlencode(params).encode()
+    req = urllib.request.Request(API + method, data=data,
+                                 headers={"Authorization": "Bearer " + token()})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        d = json.load(r)
+    if not d.get("ok"):
+        raise SystemExit(f"{method}: {d.get('error')}")
+    return d
+
+
+def upload(ch, name, comment):
+    """Share UPLOADS/name in ch with comment as its message, then delete it. Only the upload directory is touched."""
+    name = os.path.basename(name)
+    path = os.path.join(UPLOADS, name)
+    try:
+        with open(path, "rb") as f:
+            data = f.read()
+    except FileNotFoundError:
+        raise SystemExit(f"no file {name} in {UPLOADS}")
+    slot = api("files.getUploadURLExternal", filename=name, length=len(data))
+    req = urllib.request.Request(slot["upload_url"], data=data, headers={"Authorization": "Bearer " + token()})
+    with urllib.request.urlopen(req, timeout=300) as r:
+        r.read()
+    api("files.completeUploadExternal", files=json.dumps([{"id": slot["file_id"], "title": name}]),
+        channel_id=ch, initial_comment=comment)
+    os.remove(path)
+    return {"ts": slot["file_id"]}
+
+
+def member_channels():
+    out, cursor = [], ""
+    while True:
+        d = api("users.conversations", types="public_channel,private_channel", limit=200, cursor=cursor)
+        out += d["channels"]
+        cursor = d.get("response_metadata", {}).get("next_cursor", "")
+        if not cursor:
+            return out
+
+
+def resolve(name):
+    """'dm' -> (None, state.json); '#name' or an ID -> (ID, state-<ID>.json). The DM keeps state.json."""
+    if name == "dm":
+        return None, os.path.join(DIR, "state.json")
+    if name.startswith("#"):
+        match = [c["id"] for c in member_channels() if c["name"] == name[1:]]
+        if not match:
+            raise SystemExit(f"the bot is not in {name}; `slack-dm channels` lists the channels it is in")
+        name = match[0]
+    return name, os.path.join(DIR, f"state-{name}.json")
+
+
+def load(path):
+    try:
+        with open(path) as f:
+            return json.load(f)
+    except FileNotFoundError:
+        return {}
+
+
+def save(path, s):
+    with open(path + ".tmp", "w") as f:
+        json.dump(s, f)
+    os.replace(path + ".tmp", path)
+
+
+def log(kind, ch, text):
+    with open(LOG, "a") as f:
+        f.write(json.dumps({"kind": kind, "channel": ch, "text": text}, ensure_ascii=False) + "\n")
+
+
+def main():
+    os.makedirs(DIR, exist_ok=True)
+    name, who, cmd = sys.argv[1:4]
+    if cmd == "channels":
+        for c in member_channels():
+            print(json.dumps({"id": c["id"], "name": c["name"], "private": c.get("is_private", False)}))
+        return
+    if cmd == "upload-dir":
+        os.makedirs(UPLOADS, exist_ok=True)
+        print(UPLOADS)
+        return
+    if not USER:
+        raise SystemExit(f"SLACK_DM_USER is not set: put the human's Slack member ID in {CONFIG} "
+                         "or in the environment of the machine that runs slack_dm.py")
+    ch, path = resolve(name)
+    # post and poll both rewrite the state file; the lock keeps a poll from dropping a new message number.
+    lock = open(path + ".lock", "w")
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    s = load(path)
+    if ch is None:
+        if "channel" not in s:
+            s["channel"] = api("conversations.open", users=USER)["channel"]["id"]
+            save(path, s)
+        ch = s["channel"]
+    if cmd in ("post", "upload"):
+        n = s.get("msg_no", 0) + 1
+        # "{N}" stands for this message's number, so questions can be written {N}.1, {N}.2 before it is known.
+        text = base64.b64decode(sys.argv[-1]).decode().strip().replace("{N}", str(n))
+        text = f"#{n} {text}"
+        if name != "dm":  # channel messages reach the phone only when they mention the human
+            text = f"<@{USER}> {text}"
+        if cmd == "post":
+            r = api("chat.postMessage", channel=ch, text=text)
+        else:
+            r = upload(ch, sys.argv[4], text)
+        # last_ts is not moved here: poll skips the bot's own messages by author, and moving it would drop a
+        # reply the human sent between the last poll and this post.
+        s["msg_no"] = n
+        save(path, s)
+        log("sent", ch, text)
+        print(f"#{n} {r['ts']}")
+    elif cmd in ("peek", "ack"):
+        now = time.time()
+        if s.get("poller", who) != who and now - s.get("polled_at", 0) < LEASE:
+            raise SystemExit(f"{s['poller']} is polling this channel; use another channel (`slack-dm channels`)")
+        oldest = s.get("last_ts", "0")
+        if cmd == "peek":
+            # last_ts stays put until the caller acks: a reply lost on the way back is fetched again, not dropped.
+            msgs = api("conversations.history", channel=ch, oldest=oldest, limit=50).get("messages", [])
+            cursor = oldest
+            for m in sorted(msgs, key=lambda m: float(m["ts"])):
+                if float(m["ts"]) <= float(oldest):
+                    continue
+                cursor = max(cursor, m["ts"], key=float)
+                if m.get("user") == USER and not m.get("bot_id"):
+                    log("received", ch, m.get("text", ""))
+                    print(json.dumps({"ts": m["ts"], "text": m.get("text", "")}, ensure_ascii=False), flush=True)
+            if cursor != oldest:
+                print(json.dumps({"cursor": cursor}))
+        else:
+            s["last_ts"] = max(oldest, sys.argv[4], key=float)
+        s["poller"], s["polled_at"] = who, now
+        save(path, s)
+    else:
+        raise SystemExit(f"unknown command {cmd!r}")
+
+
+main()

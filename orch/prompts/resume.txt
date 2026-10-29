@@ -1,0 +1,1 @@
+The last turn stopped halfway because the API connection was lost. Continue the original task from where it stopped.

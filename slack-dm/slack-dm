@@ -1,0 +1,138 @@
+#!/usr/bin/env bash
+# slack-dm: a coding agent reports to its human over Slack and reads the replies. See SKILL.md and the README.
+#   slack-dm [--channel C] [--as NAME] post < text          send one message, prefixed "#<n> [NAME · <dir>]";
+#                                                           prints "#<n> <ts>"
+#   slack-dm [--channel C] [--as NAME] upload FILE < text   share FILE (e.g. a demo video) with text as its message
+#   slack-dm [--channel C] [--as NAME] poll                 print the human's new messages as JSON lines, once
+#   slack-dm [--channel C] [--as NAME] watch [--until TIME] [--interval SEC] [--once]
+#                                                           poll forever (for a background watcher); TIME is anything
+#                                                           `date -d` takes; --once exits after the first poll that
+#                                                           got messages
+#   slack-dm channels                                       list the channels the bot is in
+# C: dm (default; the bot's DM with the human), a channel ID, or '#name'.
+# Settings: SLACK_DM_HOST (ssh destination that runs slack_dm.py; empty or "local" runs it here), SLACK_DM_CHANNEL,
+# SLACK_DM_AS. Each comes from the environment, else from NAME=value lines in $SLACK_DM_CONFIG
+# (default ~/.config/slack-dm/config).
+set -euo pipefail
+
+CONFIG=${SLACK_DM_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/slack-dm/config}
+
+# setting NAME DEFAULT: the environment wins, then the config file, then DEFAULT. slack_dm.py reads the file the
+# same way: the last NAME=value line counts, and one pair of quotes around the value is dropped.
+setting() {
+  local value=${!1:-}
+  if [[ -z $value && -r $CONFIG ]]; then
+    value=$(sed -n "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*//p" "$CONFIG" | tail -n 1)
+    value=${value%"${value##*[![:space:]]}"}   # drop trailing whitespace
+    if [[ $value =~ ^\"(.*)\"$ || $value =~ ^\'(.*)\'$ ]]; then value=${BASH_REMATCH[1]}; fi
+  fi
+  printf '%s' "${value:-$2}"
+}
+
+HOST=$(setting SLACK_DM_HOST "")
+[[ $HOST == local ]] && HOST=""
+CHANNEL=$(setting SLACK_DM_CHANNEL dm)
+AS=$(setting SLACK_DM_AS "Claude Code")
+PY=$(dirname "$(readlink -f "$0")")/slack_dm.py
+while [[ ${1:-} == --* ]]; do
+  case $1 in
+    --channel) CHANNEL=$2; shift 2 ;;
+    --as) AS=$2; shift 2 ;;
+    *) break ;;
+  esac
+done
+WHO="$AS · $(basename "$PWD")"
+
+usage() {
+  sed -n '2,/^[^#]/{/^#/s/^# \{0,1\}//p}' "$0"
+}
+
+# Run slack_dm.py here, or on $HOST with the script on ssh stdin, so nothing has to be installed there.
+helper() {
+  if [[ -z $HOST ]]; then
+    python3 - "$CHANNEL" "$WHO" "$@" <"$PY"
+  else
+    timeout 60 ssh -o ConnectTimeout=15 -o BatchMode=yes \
+      -o ControlMaster=auto -o ControlPath="$HOME/.ssh/cm-slack-dm-%r@%h" -o ControlPersist=15m \
+      "$HOST" "python3 - $(printf '%q ' "$CHANNEL" "$WHO" "$@")" <"$PY"   # ssh joins args into one remote command
+  fi
+}
+
+# Print the human's messages from a peek, then mark them read. The ack comes after delivery, so a link that drops
+# in between makes the next poll fetch them again instead of losing them.
+deliver() {
+  local msgs cursor
+  # Only the helper's JSON message lines are messages; anything else (ssh warnings on stderr) goes to stderr.
+  msgs=$(grep '^{"ts"' <<<"$1" || true)
+  grep -v '^{"ts"\|^{"cursor"' <<<"$1" | grep . >&2 || true
+  cursor=$(sed -n 's/^{"cursor": "\(.*\)"}$/\1/p' <<<"$1")
+  [[ -n $msgs ]] && printf '%s\n' "$msgs"
+  [[ -z $cursor ]] || helper ack "$cursor" >/dev/null 2>&1 || true
+  [[ -n $msgs ]]
+}
+
+case ${1:-} in
+  post)
+    text="[$WHO] $(cat)"
+    helper post "$(printf '%s' "$text" | base64 | tr -d '\n')"
+    ;;
+  upload)
+    # slack_dm.py only shares (and then deletes) files in its own upload directory, so a copy goes there first;
+    # the script itself travels on ssh stdin, so a remote copy goes over with scp.
+    file=${2:-}
+    [[ -f $file ]] || { echo "no such file: $file" >&2; exit 2; }
+    dir=$(helper upload-dir)
+    name="$(date +%s)-$(basename "$file")"
+    if [[ -z $HOST ]]; then
+      cp "$file" "$dir/$name"
+    else
+      scp -q -o BatchMode=yes "$file" "$HOST:$dir/$name"
+    fi
+    text="[$WHO] $(cat)"
+    helper upload "$name" "$(printf '%s' "$text" | base64 | tr -d '\n')"
+    ;;
+  poll)
+    out=$(helper peek)
+    deliver "$out" || true
+    ;;
+  channels)
+    helper channels
+    ;;
+  watch)
+    shift
+    until_epoch="" interval=30 once=""
+    while [[ $# -gt 0 ]]; do
+      case $1 in
+        --until) until_epoch=$(date -d "$2" +%s); shift 2 ;;
+        --interval) interval=$2; shift 2 ;;
+        --once) once=1; shift ;;
+        *) echo "unknown option $1" >&2; exit 2 ;;
+      esac
+    done
+    fails=0
+    while true; do
+      if [[ -n $until_epoch && $(date +%s) -ge $until_epoch ]]; then
+        echo "SLACK WATCH END $(date -d "@$until_epoch" '+%F %T')"
+        exit 0
+      fi
+      if out=$(helper peek 2>&1); then
+        fails=0
+        if deliver "$out"; then
+          [[ -n $once ]] && exit 0
+        fi
+      else
+        fails=$((fails + 1))
+        # Report the 3rd failure in a row, then every 20th, so a network blip stays quiet.
+        if [[ $fails -eq 3 || $((fails % 20)) -eq 0 ]]; then echo "SLACK POLL FAILING x$fails: $out"; fi
+      fi
+      sleep "$interval"
+    done
+    ;;
+  -h | --help | help)
+    usage
+    ;;
+  *)
+    usage >&2
+    exit 2
+    ;;
+esac

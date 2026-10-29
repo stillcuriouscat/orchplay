@@ -1,0 +1,64 @@
+"""Black-box tests: run orch-tick the way cron does, with fake herdr and notify-send in ~/.local/bin."""
+import json
+import subprocess
+import textwrap
+from pathlib import Path
+
+import pytest
+
+TICK = Path(__file__).resolve().parent.parent / "orchestrator" / "bin" / "orch-tick"
+
+RECORDER = textwrap.dedent("""\
+    #!/usr/bin/env python3
+    import json, os, sys
+    name = os.path.basename(sys.argv[0])
+    with open(os.environ["CALLS"], "a") as f:
+        f.write(json.dumps([name, *sys.argv[1:]]) + "\\n")
+    sys.exit(int(os.environ.get("HERDR_RC", "0")) if name == "herdr" else 0)
+""")
+
+
+@pytest.fixture
+def tick(tmp_path):
+    home = tmp_path / "home"
+    bin_dir = home / ".local/bin"
+    bin_dir.mkdir(parents=True)
+    for name in ("herdr", "notify-send"):
+        (bin_dir / name).write_text(RECORDER)
+        (bin_dir / name).chmod(0o755)
+    calls_file = tmp_path / "calls.jsonl"
+
+    def run(*args, **env):
+        r = subprocess.run(["bash", str(TICK), *args], capture_output=True, text=True,
+                           env={"HOME": str(home), "PATH": "/usr/bin:/bin", "CALLS": str(calls_file), **env})
+        calls = [json.loads(l) for l in calls_file.read_text().splitlines()] if calls_file.exists() else []
+        log = home / ".local/state/orchestrator/tick.log"
+        return r, calls, log.read_text() if log.exists() else ""
+    return run
+
+
+def test_routine_prompt_reaches_the_orchestrator_agent(tick):
+    r, calls, log = tick("midday")
+    assert r.returncode == 0, r.stderr
+    assert len(calls) == 1 and calls[0][:4] == ["herdr", "agent", "prompt", "orchestrator"]
+    assert calls[0][4].startswith("[Routine] midday (") and '"Routines" section of your CLAUDE.md' in calls[0][4]
+    assert "tick=midday agent=orchestrator" in log and "delivered" in log
+
+
+def test_agent_and_log_directory_are_configurable(tick, tmp_path):
+    r, calls, _ = tick("start", ORCH_AGENT="w1:p1", ORCH_STATE_DIR=str(tmp_path / "state"))
+    assert r.returncode == 0, r.stderr
+    assert calls[0][3] == "w1:p1"
+    assert "tick=start agent=w1:p1" in (tmp_path / "state/tick.log").read_text()
+
+
+def test_failed_delivery_is_logged_and_notified(tick):
+    r, calls, log = tick("wrap-up", HERDR_RC="1")
+    assert "FAILED" in log and "delivered" not in log
+    notify = [c for c in calls if c[0] == "notify-send"]
+    assert notify and "wrap-up" in notify[0][-1]
+
+
+def test_routine_name_is_required(tick):
+    r, calls, _ = tick()
+    assert r.returncode != 0 and "routine name required" in r.stderr and calls == []

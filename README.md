@@ -1,0 +1,286 @@
+# orchplay
+
+Tools for running a team of coding agents while you are away from the keyboard. An **orchestrator** agent hands out
+work to Claude Code, Codex and omp agents in [Herdr](https://herdr.dev), follows up, checks the results, and talks to
+you on **Slack**, where every message and question is numbered so that you can answer many of them in one line from
+your phone.
+
+## Why
+
+Coding agents need a human now and then: a decision, an approval, a password, "is this demo good enough?". When you
+are not at the computer they stop and wait, or they guess. And you answer late, from your phone, several messages
+at once. A reply such as "yes" means nothing when five questions are open.
+
+So everything here is built around two rules:
+
+- **Agents ask over Slack, never only in the terminal.** Reports, questions and demo videos go to your phone.
+- **Every message and question has a number.** You answer `20.1.A 21.1.B`, hours later, and each answer still finds
+  its question.
+
+## What is in this repository
+
+| Directory | What it is | Needs |
+|---|---|---|
+| [`slack-dm/`](slack-dm/) | A skill and CLI: any agent posts to you on Slack (text or files) and reads your replies. Numbered messages, at-least-once delivery, one state per channel. Works on its own. | bash, python3, a Slack bot |
+| [`orch/`](orch/) | A skill and CLI for the orchestrator: every Herdr agent's state, dispatch (workspace, tab, agent, task), follow-ups, collect results, retire with a handoff. | Herdr, python3 |
+| [`orchestrator/`](orchestrator/) | A template of the orchestrator's operating guide (its `CLAUDE.md`), and `orch-tick`, which cron uses to send it daily routines. | cron, Herdr |
+
+Each skill directory can be dropped into `~/.claude/skills/` as it is. Both scripts use only the Python standard
+library.
+
+## Numbered conversations
+
+Every message the agent posts starts with `#N`, a number counted per channel. Questions inside it are `N.1`, `N.2`,
+…; options are A, B, C, D. The agent writes `{N}.1` and slack-dm fills in the number, so the agent never guesses it.
+
+```text
+Bot  #20 [Claude Code · billing] The migration script is ready. Before I run it:
+     20.1 Run it on staging first? A) yes  B) no, straight to production
+     20.2 Keep the old column for a week? A) yes  B) drop it now
+Bot  #21 [Claude Code · billing] Unrelated: the CI cache is broken.
+     21.1 Fix it now or open an issue? A) fix now  B) issue
+     (you are in a meeting; you answer an hour later)
+You  20.1.A 20.2.A 21.1.B
+Bot  #22 [Claude Code · billing] Got it: staging first and keep the column (20.1.A, 20.2.A);
+     I opened an issue for the CI cache (21.1.B).
+```
+
+The prefix `[Claude Code · billing]` says which agent wrote it and in which project directory.
+
+## Requirements
+
+- Linux with bash and GNU coreutils (`date -d`, `timeout`).
+- python3 3.8 or newer, on the machine that runs `slack_dm.py` and for `orch`.
+- [Herdr](https://herdr.dev) for `orch` and `orch-tick`.
+- ssh and scp, only if `slack_dm.py` runs on another host.
+- Docker, to run the tests.
+
+## Install
+
+```bash
+git clone https://github.com/stillcuriouscat/orchplay.git ~/code/orchplay
+mkdir -p ~/.claude/skills
+ln -s ~/code/orchplay/slack-dm ~/.claude/skills/slack-dm
+ln -s ~/code/orchplay/orch ~/.claude/skills/orch
+```
+
+Claude Code finds the skills there. Other agents can run the scripts by path; the `SKILL.md` files are their manuals
+too.
+
+## Set up slack-dm
+
+### 1. Create the Slack app
+
+At <https://api.slack.com/apps> choose **Create New App -> From a manifest**, pick your workspace and paste:
+
+```yaml
+display_information:
+  name: slack-dm
+features:
+  app_home:
+    home_tab_enabled: false
+    messages_tab_enabled: true
+    messages_tab_read_only_enabled: false
+  bot_user:
+    display_name: slack-dm
+    always_online: true
+oauth_config:
+  scopes:
+    bot:
+      - chat:write
+      - im:write
+      - im:history
+      - channels:read
+      - channels:history
+      - groups:read
+      - groups:history
+      - files:write
+settings:
+  org_deploy_enabled: false
+  socket_mode_enabled: false
+  token_rotation_enabled: false
+```
+
+Then **Install to Workspace** and copy the **Bot User OAuth Token** (`xoxb-…`).
+
+| Scope | Used for |
+|---|---|
+| `chat:write` | posting messages |
+| `im:write` | opening the bot's DM with you |
+| `im:history` | reading your replies in that DM |
+| `channels:read`, `groups:read` | `slack-dm channels` and `--channel '#name'` |
+| `channels:history`, `groups:history` | reading replies in public and private channels |
+| `files:write` | `slack-dm upload` |
+
+The **Messages tab** settings let you write to the bot in its DM. No Events API, no Socket Mode and no public URL:
+slack-dm only polls.
+
+### 2. Store the token and your member ID
+
+```bash
+mkdir -p ~/.config/slack-dm
+(umask 077 && cat > ~/.config/slack-dm/token)   # paste the xoxb-… token, press Enter, then Ctrl-D
+```
+
+Your member ID: in Slack, open your profile, click **⋮ (More)** and **Copy member ID**. Then:
+
+```bash
+echo 'SLACK_DM_USER=U012AB3CD' >> ~/.config/slack-dm/config   # your ID instead of the example
+```
+
+If the token is in a password manager or another tool's config, give a command that prints it instead of the token
+file, for example `SLACK_DM_TOKEN_CMD=pass show slack/bot`.
+
+### 3. Try it
+
+```bash
+S=~/.claude/skills/slack-dm/slack-dm
+printf 'Test message. {N}.1 Did it reach your phone? A) yes  B) no' | $S post   # prints "#1 <ts>"
+# answer "1.1.A" in the bot's DM, then:
+$S poll                                                                     # {"ts": "...", "text": "1.1.A"}
+```
+
+For a channel, invite the bot first (`/invite @slack-dm`), then use `--channel '#name'`. Give each agent that runs
+at the same time its own channel: one channel has one poller at a time.
+
+### Running slack_dm.py on another host
+
+By default everything runs on your machine. If the bot token should stay on a server, or agents on several machines
+should share the message numbers, let `slack_dm.py` run there:
+
+- On your machine: `SLACK_DM_HOST=<ssh destination>` (environment or `~/.config/slack-dm/config`). It must work with
+  `ssh -o BatchMode=yes`, so use a key and `~/.ssh/config`.
+- On the host: python3, plus the token and `~/.config/slack-dm/config` with `SLACK_DM_USER` as above.
+
+Nothing is installed on the host: the wrapper sends `slack_dm.py` over ssh stdin on every call. State, log and the
+upload copies stay on the host; a file to upload goes there with scp first.
+
+### slack-dm settings
+
+Each setting is an environment variable or a `NAME=value` line in `~/.config/slack-dm/config` (another file:
+`SLACK_DM_CONFIG`). The environment wins. Lines starting with `#` are comments; quotes around a value are optional.
+
+| Setting | Default | Read on | Meaning |
+|---|---|---|---|
+| `SLACK_DM_USER` | (required) | the host | Your Slack member ID. The bot DMs and mentions you; only your messages count as replies. |
+| `SLACK_DM_TOKEN_FILE` | `~/.config/slack-dm/token` | the host | File with the bot token (`chmod 600`). |
+| `SLACK_DM_TOKEN_CMD` | | the host | Shell command that prints the token; used instead of the file. 30 s limit. |
+| `SLACK_DM_STATE_DIR` | `~/.local/state/slack-dm` | the host | Message numbers, read positions, poller leases, `dm.log`, upload copies. |
+| `SLACK_DM_HOST` | (empty: this machine) | your machine | ssh destination that runs `slack_dm.py`; `local` also means this machine. |
+| `SLACK_DM_CHANNEL` | `dm` | your machine | Default for `--channel`. |
+| `SLACK_DM_AS` | `Claude Code` | your machine | Default for `--as`: the name in the prefix, and the poller identity. |
+| `SLACK_DM_API` | `https://slack.com/api/` | the host | API base URL (the tests use a fake one). |
+
+"The host" is the machine that runs `slack_dm.py`: your own machine unless `SLACK_DM_HOST` is set.
+
+## Set up the orchestrator
+
+1. Install Herdr and work inside it.
+2. Give the orchestrator a home and its guide:
+   ```bash
+   mkdir -p ~/code/orchestrator
+   cp ~/code/orchplay/orchestrator/CLAUDE.template.md ~/code/orchestrator/CLAUDE.md
+   ```
+   Fill in the `<placeholders>` and delete what you do not need.
+3. In Slack, create `#orchestrator` and invite the bot.
+4. Start the orchestrator in Herdr under the agent name `orchestrator`, for example:
+   ```bash
+   ~/.claude/skills/orch/orch dispatch --project ~/code/orchestrator --name orchestrator --no-footer \
+     --prompt "Read CLAUDE.md, then post an online message to #orchestrator."
+   ```
+5. Install the routines: `crontab -e` and add the lines from
+   [`orchestrator/crontab.example`](orchestrator/crontab.example) with your path.
+6. `orch retire` and `orch dispatch --load-handover` run two skills you provide: `handoff`, which must write
+   `handoffs/HANDOVER_*.md` in the project, and `load-handover`, which reads the newest one.
+
+### orch settings
+
+Environment variables or `NAME=value` lines in `~/.config/orch/config` (another file: `ORCH_CONFIG`); the
+environment wins.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `ORCH_CLAUDE_MODEL`, `ORCH_CLAUDE_EFFORT` | (empty: Claude Code's own) | `--model` / `--effort` for dispatched Claude Code agents, unless the dispatch names others. |
+| `ORCH_TRUSTED_DIRS` | `~/code` | Colon-separated directories whose projects `dispatch` may answer Claude's "trust this folder?" for. |
+| `ORCH_FOOTER_FILE` | `orch/prompts/footer.txt` | Rules appended to every dispatched task. |
+| `ORCH_SLACK_DM` | `slack-dm/slack-dm` next to `orch/` | The slack-dm script for `collect --slack`. |
+| `ORCH_SLACK_CHANNEL` | `#orchestrator` | Where `collect --slack` posts. |
+| `ORCH_STATE_DIR` | `~/.local/state/orchestrator` | `dispatch.jsonl` (and the `orch-tick` log). |
+
+`orch-tick` reads only its environment, so set its variables in the crontab: `ORCH_AGENT` (the orchestrator's agent
+name or pane id, default `orchestrator`) and `ORCH_STATE_DIR`.
+
+## Using it
+
+The agent-facing manuals are [`slack-dm/SKILL.md`](slack-dm/SKILL.md) and [`orch/SKILL.md`](orch/SKILL.md). In short:
+
+```bash
+S=~/.claude/skills/slack-dm/slack-dm
+printf '%s' "text with {N}.1 questions" | $S [--channel C] [--as NAME] post
+printf '%s' "note" | $S upload demo.mp4
+$S poll                                   # new replies as JSON lines
+$S watch --until '21:30'                  # keep polling (run it in the background, e.g. Claude Code's Monitor)
+$S watch --once --until '21:30'           # exit at the first replies (agents that see output only at exit)
+
+O=~/.claude/skills/orch/orch
+$O status
+$O dispatch --project ~/code/app --name app-fix --prompt "Fix the failing login test"
+$O prompt app-fix "Also add a regression test"
+$O collect app-fix --slack
+$O ctx app-fix                            # context usage in percent
+$O retire app-fix
+```
+
+## How slack-dm works
+
+- `slack-dm` (bash) parses options and runs `slack_dm.py` (Python), here or over ssh with the script on stdin.
+- Each channel has a state file in the state directory (`state.json` for the DM, `state-<channel ID>.json` for a
+  channel): the message counter, the timestamp read up to, and the current poller with its lease. `dm.log` records
+  every message sent and received.
+- **At-least-once delivery.** A poll is two steps: `peek` returns the new messages without moving the read position,
+  the wrapper prints them, and only then `ack` moves it. If the connection drops in between, the next poll returns
+  the same messages again.
+- **Only your messages.** Messages from bots and other people are skipped (and marked read). The bot's own messages
+  are skipped by author, so posting never moves the read position and never hides a reply.
+- **Numbers never collide.** A file lock covers each post and poll on a channel; the counter goes up only after
+  Slack accepted the message.
+- **One poller per channel.** A poll records who polled; another `--as` identity is refused for 120 seconds after
+  that, because two pollers would take each other's messages.
+- **Uploads** use Slack's external upload flow (`files.getUploadURLExternal`, then `files.completeUploadExternal`),
+  with the text as the file's message. `slack_dm.py` only takes files from its own upload directory and deletes that
+  copy afterwards; your original file stays.
+
+## Tests
+
+```bash
+make test
+```
+
+All tests are black-box tests through the command-line entry points, with a fake Slack API (a local HTTP server),
+fake `ssh`/`scp`, and fake `herdr`, `notify-send` and `slack-dm` commands. They run in a Docker sandbox: non-root,
+`--network none`, `--cap-drop=ALL`, `no-new-privileges`, read-only, with `/tmp` as tmpfs. CI runs the same command.
+
+After changing `dispatch`, `prompt`, `collect` or `retire`, also try them once in real Herdr: dispatch an agent that
+answers with one line in a scratch project (not a real one: `/handoff` writes the project's files), `collect` its
+answer, send a follow-up and `collect` again, then `retire` it and check that the handoff file exists and the pane is
+gone.
+
+## Limitations
+
+- Linux only so far: the scripts use GNU `date -d` and `timeout`.
+- slack-dm polls (every 30 s by default), so replies arrive with that delay.
+- Only top-level messages are read; replies in threads are not.
+- A poll reads at most the 50 newest messages after the read position. If more than 50 messages (the bot's own
+  count too) arrive between two polls, the older ones are skipped.
+- One human per configuration (`SLACK_DM_USER`), one poller per channel.
+- Slack rate limits apply. An internal app (installed only in your own workspace) can poll every 30 s. An app that
+  is distributed to other workspaces without a Slack Marketplace listing may call `conversations.history` only
+  once a minute, for at most 15 messages.
+- `orch` reads the agents' screens through Herdr (the `❯` prompt row, "API Error: Connection lost", background-agent
+  rows, the context-usage line). A UI change in Claude Code or omp can break `collect` and `ctx`.
+- `orch retire` and `--load-handover` need your own `handoff` and `load-handover` skills; Codex cannot run them.
+- On a `--machine`, `~` in `ORCH_TRUSTED_DIRS` matches `/home/<user>` only.
+
+## License
+
+[MIT](LICENSE)

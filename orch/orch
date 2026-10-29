@@ -1,0 +1,398 @@
+#!/usr/bin/env python3
+"""orch: orchestrator helpers on top of the Herdr CLI.
+
+  orch status [--json]                       every Herdr agent, blocked ones first
+  orch dispatch --project DIR --name N ...   open a tab/workspace, start an agent, send the task
+  orch prompt NAME TEXT                      send a follow-up task to a running agent
+  orch collect NAME... [--slack]             wait for agents to settle, print their final summaries
+  orch ctx NAME                              context usage of an agent, in percent
+  orch retire NAME                           run /handoff, check the HANDOVER file, close the agent
+
+  orch --machine LABEL <command> ...         the same on a saved Herdr machine (`herdr machine list`)
+
+Settings come from the environment, then from NAME=value lines in $ORCH_CONFIG (default ~/.config/orch/config).
+"""
+import argparse
+import datetime
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+HOME = Path.home()
+HERE = Path(__file__).resolve().parent
+CONFIG_HOME = Path(os.environ.get("XDG_CONFIG_HOME") or HOME / ".config")
+STATE_HOME = Path(os.environ.get("XDG_STATE_HOME") or HOME / ".local/state")
+CONFIG = Path(os.environ.get("ORCH_CONFIG") or CONFIG_HOME / "orch/config")
+
+
+def read_config(path):
+    """NAME=value lines; lines starting with # are comments, one pair of quotes around a value is dropped."""
+    try:
+        lines = path.read_text().splitlines()
+    except FileNotFoundError:
+        return {}
+    conf = {}
+    for line in lines:
+        name, sep, value = line.partition("=")
+        name, value = name.strip(), value.strip()
+        if not sep or name.startswith("#"):
+            continue
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+            value = value[1:-1]
+        conf[name] = value
+    return conf
+
+
+FILE_CONFIG = read_config(CONFIG)
+
+
+def setting(name, default=""):
+    """The environment wins, then the config file, then default."""
+    return os.environ.get(name) or FILE_CONFIG.get(name) or default
+
+
+def path_setting(name, default):
+    return Path(setting(name, str(default))).expanduser()
+
+
+STATE_DIR = path_setting("ORCH_STATE_DIR", STATE_HOME / "orchestrator")
+SLACK = path_setting("ORCH_SLACK_DM", HERE.parent / "slack-dm/slack-dm")
+SLACK_CHANNEL = setting("ORCH_SLACK_CHANNEL", "#orchestrator")
+FOOTER_FILE = path_setting("ORCH_FOOTER_FILE", HERE / "prompts/footer.txt")
+RESUME_FILE = HERE / "prompts/resume.txt"
+# Defaults for dispatched Claude Code agents; the user's --model/--effort win. Empty: Claude Code's own defaults.
+CLAUDE_MODEL = setting("ORCH_CLAUDE_MODEL")
+CLAUDE_EFFORT = setting("ORCH_CLAUDE_EFFORT")
+TRUSTED_DIRS = setting("ORCH_TRUSTED_DIRS", "~/code")
+TRUST_MARKERS = ("trust this folder", "Do you trust")
+STATUS_ORDER = {"blocked": 0, "working": 1, "done": 2, "idle": 3, "unknown": 4}
+
+MACHINE = None  # set from --machine; every herdr call then targets that saved machine
+
+
+def herdr_cmd(*args):
+    return ["herdr", *(["--machine", MACHINE] if MACHINE else []), *args]
+
+
+def herdr(*args, check=True):
+    r = subprocess.run(herdr_cmd(*args), capture_output=True, text=True)
+    if check and r.returncode != 0:
+        sys.exit(f"herdr {' '.join(args[:2])} failed: {(r.stderr or r.stdout).strip()}")
+    out = r.stdout.strip()
+    return json.loads(out)["result"] if out.startswith("{") else out
+
+
+def agent_info(name):
+    return herdr("agent", "get", name)["agent"]
+
+
+def skill_command(kind, skill):
+    """How each agent runs a ~/.claude/skills skill; omp's own /handoff only compacts in place and writes no file."""
+    if kind == "claude":
+        return f"/{skill}"
+    if kind == "omp":
+        return f"/skill:{skill}"
+    sys.exit(f"no known way to run the {skill} skill in {kind}; handle this agent by hand")
+
+
+def agent_status(name):
+    return agent_info(name)["agent_status"]
+
+
+def cmd_status(a):
+    labels = {w["workspace_id"]: w["label"] for w in herdr("workspace", "list")["workspaces"]}
+    rows = [{
+        "status": x["agent_status"],
+        "pane": x["pane_id"],
+        "name": x.get("name") or "-",
+        "kind": x["agent"],
+        "workspace": labels.get(x["workspace_id"], x["workspace_id"]),
+        "title": x.get("terminal_title_stripped", ""),
+    } for x in herdr("agent", "list")["agents"]]
+    rows.sort(key=lambda r: STATUS_ORDER.get(r["status"], 9))
+    if a.json:
+        print(json.dumps(rows, ensure_ascii=False))
+        return
+    for r in rows:
+        print(f'{r["status"]:8} {r["pane"]:8} {r["name"]:14} {r["kind"]:6} {r["workspace"]:20} {r["title"]}')
+
+
+def find_workspace(project):
+    for w in herdr("workspace", "list")["workspaces"]:
+        if (w.get("worktree") or {}).get("checkout_path") == project:
+            return w["workspace_id"]
+    for p in herdr("pane", "list")["panes"]:
+        if p.get("cwd") == project:
+            return p["workspace_id"]
+    return None
+
+
+def trusted(project):
+    """Inside one of the ORCH_TRUSTED_DIRS (colon-separated); with --machine, ~ stands for any /home/<user>."""
+    for d in filter(None, TRUSTED_DIRS.split(":")):
+        if d.startswith("~/"):
+            base = (r"/home/[^/]+" if MACHINE else re.escape(str(HOME))) + re.escape(d[1:].rstrip("/"))
+        else:
+            base = re.escape(d.rstrip("/"))
+        if re.match(base + "/[^/]+", project):
+            return True
+    return False
+
+
+def accept_trust(name, pane, kind, project):
+    """Claude asks to trust a new folder; accept it only for projects in the user's ORCH_TRUSTED_DIRS."""
+    screen = herdr("pane", "read", pane, "--source", "visible", "--lines", "40")
+    if not any(m in screen for m in TRUST_MARKERS):
+        sys.exit(f"{name} is blocked at startup on something other than folder trust; see `herdr pane read {pane}`")
+    if kind != "claude" or not trusted(project):
+        sys.exit(f"{name} asks to trust {project}; answer it by hand in pane {pane}")
+    herdr("agent", "send-keys", name, "down", "enter")
+
+
+def send_task(name, prompt, timeout_s=60, before=None):
+    """Submit a task and return once the agent has reacted to it.
+
+    Right after submission the agent still shows its previous state (idle, or "done" from the last
+    turn), so waiting on a status alone returns at once. A new state_change_seq proves it moved.
+    """
+    if before is None:
+        info = agent_info(name)
+        if info["agent_status"] == "working":
+            # Claude Code takes a message typed during a turn into that turn; the state will not change for it.
+            herdr("agent", "prompt", name, prompt)
+            return "delivered while it was working"
+        before = info["state_change_seq"]
+    herdr("agent", "prompt", name, prompt)
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        if herdr("agent", "get", name)["agent"]["state_change_seq"] != before:
+            return "task sent"
+        time.sleep(0.5)
+    print(f"warning: {name} has not reacted to the task after {timeout_s} s; check `herdr agent read {name}`",
+          file=sys.stderr)
+    return "task sent"
+
+
+def cmd_prompt(a):
+    print(f"{a.name}: {send_task(a.name, a.text)}")
+
+
+# Claude can run a skill such as /load-handover as a background agent ("◯ load-handover  Reading …" under the input
+# box) while the main turn looks idle; one such run took over 15 minutes.
+BACKGROUND_AGENT_ROW = re.compile(r"^\s*◯ \S+ ", re.M)
+LOAD_HANDOVER_TIMEOUT = 3600
+
+
+def wait_settled(name, timeout_s):
+    """Until the agent is idle, done or blocked with no background agent of its own still running."""
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        left = max(1, min(60, int(deadline - time.monotonic())))
+        subprocess.run(herdr_cmd("agent", "wait", name, "--timeout", str(left * 1000)), capture_output=True)
+        if agent_status(name) != "working":
+            screen = herdr("agent", "read", name, "--source", "visible", "--lines", "15")
+            if not BACKGROUND_AGENT_ROW.search(screen) and not BACKGROUND_WAIT.search(screen):
+                return
+        time.sleep(2)
+    print(f"warning: {name} still busy after {timeout_s} s", file=sys.stderr)
+
+
+def cmd_dispatch(a):
+    # A remote project path cannot be resolved here; it must already be absolute on that machine.
+    project = a.project if MACHINE else str(Path(a.project).expanduser().resolve())
+    if not project.startswith("/"):
+        sys.exit("--project must be an absolute path on the target machine")
+    prompt = Path(a.prompt_file).read_text() if a.prompt_file else a.prompt
+    if not prompt:
+        sys.exit("give the task with --prompt or --prompt-file")
+    if not a.no_footer:
+        prompt += "\n\n" + FOOTER_FILE.read_text().strip()
+    agent_args = list(a.agent_arg)
+    if a.kind == "claude":
+        model, effort = a.model or CLAUDE_MODEL, a.effort or CLAUDE_EFFORT
+        if model:
+            agent_args += ["--model", model]
+        if effort:
+            agent_args += ["--effort", effort]
+    elif a.model or a.effort:
+        sys.exit(f"--model/--effort only map to claude flags; for {a.kind} pass its own flags with --agent-arg")
+    wid = find_workspace(project)
+    if wid:
+        created = herdr("tab", "create", "--workspace", wid, "--cwd", project, "--label", a.name, "--no-focus")
+    else:
+        created = herdr("workspace", "create", "--cwd", project, "--label", Path(project).name, "--no-focus")
+    pane = created["root_pane"]["pane_id"]
+    started = subprocess.run(herdr_cmd("agent", "start", a.name, "--kind", a.kind, "--pane", pane,
+                                       "--timeout", "60000", "--", *agent_args), capture_output=True, text=True)
+    if started.returncode != 0:
+        if agent_status(a.name) != "blocked":
+            sys.exit(f"agent start failed: {(started.stderr or started.stdout).strip()}")
+        accept_trust(a.name, pane, a.kind, project)
+        herdr("agent", "wait", a.name, "--until", "idle", "--timeout", "60000")
+    if a.load_handover:
+        send_task(a.name, skill_command(a.kind, "load-handover"))
+        wait_settled(a.name, LOAD_HANDOVER_TIMEOUT)
+        if agent_status(a.name) == "blocked":
+            # /load-handover ends by asking what to do next; the task below is the answer, so dismiss the question.
+            herdr("agent", "send-keys", a.name, "esc")
+            wait_settled(a.name, 60)
+    send_task(a.name, prompt)
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    with open(STATE_DIR / "dispatch.jsonl", "a") as f:
+        f.write(json.dumps({
+            "time": datetime.datetime.now().isoformat(timespec="seconds"),
+            "machine": MACHINE, "name": a.name, "kind": a.kind, "agent_args": agent_args, "pane": pane,
+            "project": project,
+            "task": prompt.splitlines()[0][:200],
+        }, ensure_ascii=False) + "\n")
+    print(f"{a.name} ({a.kind}) in {pane}: task sent")
+
+
+def final_summary(screen, lines):
+    """The latest turn: text between the last submitted prompt and the input box."""
+    rows = screen.splitlines()
+    prompts = [i for i, r in enumerate(rows) if r.lstrip().startswith("❯")]
+    cut = prompts[-1] if prompts else len(rows)
+    start = prompts[-2] + 1 if len(prompts) > 1 else 0
+    body = [r.rstrip() for r in rows[start:cut] if r.strip() and set(r.strip()) != {"─"}]
+    return "\n".join(body[-lines:])
+
+
+BACKGROUND_WAIT = re.compile(r"Waiting for \d+ background agent")
+# On a flaky network Claude ends a turn early with this; Herdr then shows done although the work is half finished.
+API_LOST = re.compile(r"API Error: Connection lost")
+API_LOST_RESUMES = 3
+
+
+def collect_one(name, timeout_s, lines):
+    deadline = time.monotonic() + timeout_s
+    resumes = 0
+    while True:
+        left = max(1, int(deadline - time.monotonic()))
+        subprocess.run(herdr_cmd("agent", "wait", name, "--timeout", str(left * 1000)), capture_output=True)
+        status = agent_status(name)
+        # A blocked agent's history cannot be scrolled, so only its visible screen is readable.
+        source = "visible" if status == "blocked" else "recent-unwrapped"
+        # Read far back: on a short transcript the last rows are blank padding above the input box.
+        screen = herdr("agent", "read", name, "--source", source, "--lines", "400")
+        # Claude can look settled while it waits for its own background agents; that turn is not over yet.
+        tail = final_summary(screen, 5)
+        if time.monotonic() >= deadline:
+            return name, status, final_summary(screen, lines)
+        if API_LOST.search(tail) and resumes < API_LOST_RESUMES:
+            resumes += 1
+            send_task(name, RESUME_FILE.read_text().strip())
+            continue
+        if not BACKGROUND_WAIT.search(tail):
+            return name, status, final_summary(screen, lines)
+        time.sleep(5)
+
+
+def cmd_collect(a):
+    with ThreadPoolExecutor(max_workers=len(a.names)) as ex:
+        results = list(ex.map(lambda n: collect_one(n, a.timeout, a.lines), a.names))
+    for name, status, summary in results:
+        print(f"=== {name} · {status}\n{summary}\n")
+        if a.slack:
+            text = f"[{name} · {status}]\n```\n{summary}\n```"
+            subprocess.run([str(SLACK), "--channel", SLACK_CHANNEL, "--as", "Orchestrator", "post"],
+                           input=text, text=True, capture_output=True, check=True)
+
+
+def context_percent(screen):
+    """Claude: '61% of 1000k tokens'; omp: '◫ 3.0%/1M'."""
+    m = re.findall(r"(\d+(?:\.\d+)?)% of \d", screen) or re.findall(r"◫ (\d+(?:\.\d+)?)%", screen)
+    return m[-1] if m else None
+
+
+def cmd_ctx(a):
+    pct = context_percent(herdr("agent", "read", a.name, "--source", "visible", "--lines", "60"))
+    if pct is None:
+        sys.exit(f"no context usage on {a.name}'s screen")
+    print(pct)
+
+
+def newest_handover(project, since):
+    """Newest handoffs/HANDOVER_*.md written after `since`, on this machine or the --machine host."""
+    if not MACHINE:
+        files = [p for p in Path(project, "handoffs").glob("HANDOVER_*.md") if p.stat().st_mtime >= since]
+        return str(max(files, key=lambda p: p.stat().st_mtime)) if files else None
+    target = next(m["target"] for m in json.loads(subprocess.run(
+        ["herdr", "machine", "list", "--json"], capture_output=True, text=True, check=True).stdout)
+        if m["label"] == MACHINE or m["id"] == MACHINE)
+    out = subprocess.run(["ssh", target, f"find {project}/handoffs -name 'HANDOVER_*.md' -newermt @{int(since)} "
+                          "-printf '%T@ %p\\n' 2>/dev/null | sort -n | tail -1 | cut -d' ' -f2-"],
+                         capture_output=True, text=True, timeout=60).stdout.strip()
+    return out.splitlines()[-1] if out else None
+
+
+def cmd_retire(a):
+    info = agent_info(a.name)
+    if info["agent_status"] == "working":
+        sys.exit(f"{a.name} is still working; retire it after it settles")
+    started = time.time() - 5
+    send_task(a.name, skill_command(info["agent"], "handoff"), before=info["state_change_seq"])
+    subprocess.run(herdr_cmd("agent", "wait", a.name, "--timeout", str(a.timeout * 1000)), capture_output=True)
+    if agent_status(a.name) == "blocked":
+        # /handoff asks the user before touching global memory or permissions.
+        print(f"{a.name} is waiting for the user during /handoff; it stays open:")
+        print(herdr("agent", "read", a.name, "--source", "visible", "--lines", "40"))
+        sys.exit(2)
+    handover = newest_handover(info["cwd"], started)
+    if not handover:
+        sys.exit(f"no new handoff file under {info['cwd']}/handoffs; {a.name} stays open")
+    herdr("pane", "close", info["pane_id"])
+    print(f"{a.name} retired; handoff: {handover}")
+
+
+def main():
+    p = argparse.ArgumentParser(prog="orch", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--machine", help="saved Herdr machine label or id (see `herdr machine list`)")
+    sub = p.add_subparsers(dest="cmd", required=True)
+    s = sub.add_parser("status")
+    s.add_argument("--json", action="store_true")
+    s.set_defaults(fn=cmd_status)
+    d = sub.add_parser("dispatch")
+    d.add_argument("--project", required=True)
+    d.add_argument("--name", required=True, help="unique agent name, [a-z][a-z0-9_-]{0,31}")
+    d.add_argument("--kind", default="claude", choices=["claude", "codex", "omp"])
+    d.add_argument("--model", help=f"claude only; default: {CLAUDE_MODEL or 'none'} (ORCH_CLAUDE_MODEL)")
+    d.add_argument("--effort", choices=["low", "medium", "high", "xhigh", "max"],
+                   help=f"claude only; default: {CLAUDE_EFFORT or 'none'} (ORCH_CLAUDE_EFFORT)")
+    d.add_argument("--agent-arg", action="append", default=[], help="extra native agent flag (repeatable)")
+    d.add_argument("--prompt")
+    d.add_argument("--prompt-file")
+    d.add_argument("--no-footer", action="store_true", help=f"do not append the rules footer ({FOOTER_FILE})")
+    d.add_argument("--load-handover", action="store_true",
+                   help="run /load-handover first (continue from the latest handoff in this project)")
+    d.set_defaults(fn=cmd_dispatch)
+    q = sub.add_parser("prompt", help="send a follow-up task to a running agent")
+    q.add_argument("name")
+    q.add_argument("text")
+    q.set_defaults(fn=cmd_prompt)
+    c = sub.add_parser("collect")
+    c.add_argument("names", nargs="+")
+    c.add_argument("--timeout", type=int, default=1500, help="seconds to wait per agent")
+    c.add_argument("--lines", type=int, default=20)
+    c.add_argument("--slack", action="store_true", help=f"also post each summary to {SLACK_CHANNEL}")
+    c.set_defaults(fn=cmd_collect)
+    x = sub.add_parser("ctx", help="context usage of an agent, in percent")
+    x.add_argument("name")
+    x.set_defaults(fn=cmd_ctx)
+    t = sub.add_parser("retire", help="run /handoff, verify the HANDOVER file, then close the agent")
+    t.add_argument("name")
+    t.add_argument("--timeout", type=int, default=900, help="seconds to wait for /handoff")
+    t.set_defaults(fn=cmd_retire)
+    a = p.parse_args()
+    global MACHINE
+    MACHINE = a.machine
+    a.fn(a)
+
+
+if __name__ == "__main__":
+    main()
