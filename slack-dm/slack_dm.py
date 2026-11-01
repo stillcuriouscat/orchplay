@@ -163,9 +163,13 @@ def save(path, s):
     os.replace(path + ".tmp", path)
 
 
-def log(kind, ch, text):
+def log(kind, ch, text, ts=None):
+    """One JSON line per message. ts (the Slack message ts, which links to it) comes last and only when known."""
+    entry = {"kind": kind, "channel": ch, "text": text}
+    if ts:
+        entry["ts"] = ts
     with open(LOG, "a") as f:
-        f.write(json.dumps({"kind": kind, "channel": ch, "text": text}, ensure_ascii=False) + "\n")
+        f.write(json.dumps(entry, ensure_ascii=False) + "\n")
 
 
 def main():
@@ -207,7 +211,8 @@ def main():
         # reply the human sent between the last poll and this post.
         s["msg_no"] = n
         save(path, s)
-        log("sent", ch, text)
+        # An upload answers with the file id, not the message ts, so only a post logs one.
+        log("sent", ch, text, r["ts"] if cmd == "post" else None)
         print(f"#{n} {r['ts']}")
     elif cmd in ("peek", "ack"):
         now = time.time()
@@ -223,7 +228,7 @@ def main():
                     continue
                 cursor = max(cursor, m["ts"], key=float)
                 if m.get("user") == USER and not m.get("bot_id"):
-                    log("received", ch, m.get("text", ""))
+                    log("received", ch, m.get("text", ""), m["ts"])
                     print(json.dumps({"ts": m["ts"], "text": m.get("text", "")}, ensure_ascii=False), flush=True)
             if cursor != oldest:
                 print(json.dumps({"cursor": cursor}))

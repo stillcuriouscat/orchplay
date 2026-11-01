@@ -258,6 +258,28 @@ def test_upload_only_takes_files_from_the_upload_directory(slack):
     assert victim.exists() and fake.completed == []
 
 
+def log_lines(home):
+    return (state_dir(home) / "dm.log").read_text().splitlines()
+
+
+def test_a_sent_message_is_logged_with_its_slack_ts(slack):
+    # A reader of dm.log (e.g. a dashboard) links "#N" to the message in Slack, and a link needs the message ts.
+    _, home = slack
+    post(slack, "[Orchestrator · x] hello")
+    line = log_lines(home)[-1]
+    assert json.loads(line) == {"kind": "sent", "channel": "C123", "text": f"<@{USER}> #1 [Orchestrator · x] hello",
+                                "ts": "1001.000100"}
+    # The old keys come first, in the old order, so a reader that greps the old layout still matches.
+    assert line.startswith('{"kind": "sent", "channel": "C123", "text": ')
+
+
+def test_a_received_message_is_logged_with_its_slack_ts(slack):
+    fake, home = slack
+    fake.history = [{"ts": "2000.1", "user": USER, "text": "1.A"}]
+    run(slack, "peek")
+    assert json.loads(log_lines(home)[-1]) == {"kind": "received", "channel": "C123", "text": "1.A", "ts": "2000.1"}
+
+
 # --- the wrapper, as agents call it: here, or over ssh on the host named by SLACK_DM_HOST -------------------
 
 @pytest.fixture
@@ -335,6 +357,17 @@ def test_upload_sends_the_file_with_a_numbered_comment_and_cleans_up(wrapper, sl
     assert "2.1 accept or discard?" in done["initial_comment"]
     assert not any((state_dir(home) / "uploads").glob("*"))  # no copy left on the host
     assert video.exists() and ssh_calls(tmp_path)
+
+
+def test_an_upload_is_logged_without_a_ts(wrapper, slack, tmp_path):
+    # files.completeUploadExternal answers with the file, not with the message, so there is no message ts to log.
+    _, _, call = wrapper
+    _, home = slack
+    video = tmp_path / "demo.mp4"
+    video.write_bytes(b"v")
+    assert call("upload", str(video), stdin="clip").returncode == 0
+    entry = json.loads(log_lines(home)[-1])
+    assert entry["kind"] == "sent" and entry["text"].endswith("clip") and "ts" not in entry
 
 
 def test_watch_does_not_pass_ssh_warnings_off_as_messages(wrapper, tmp_path):

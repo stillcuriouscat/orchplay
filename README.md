@@ -236,7 +236,9 @@ $O retire app-fix
 - `slack-dm` (bash) parses options and runs `slack_dm.py` (Python), here or over ssh with the script on stdin.
 - Each channel has a state file in the state directory (`state.json` for the DM, `state-<channel ID>.json` for a
   channel): the message counter, the timestamp read up to, and the current poller with its lease. `dm.log` records
-  every message sent and received.
+  every message sent and received, one JSON line each: `kind` (`sent` or `received`), `channel`, `text`, and `ts`,
+  the Slack message ts (posts and received messages only; an upload's line has none). With your workspace's URL,
+  `https://<workspace>.slack.com/archives/<channel>/p<ts without the dot>` links to the message.
 - **At-least-once delivery.** A poll is two steps: `peek` returns the new messages without moving the read position,
   the wrapper prints them, and only then `ack` moves it. If the connection drops in between, the next poll returns
   the same messages again.
