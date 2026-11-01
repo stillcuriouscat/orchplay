@@ -10,6 +10,7 @@ file is the only copy and nothing has to be installed on that host. Usage:
     python3 - <channel> <who> peek < slack_dm.py                   # the human's new messages as JSON lines, then
                                                                    # {"cursor": ts}; nothing is marked read yet
     python3 - <channel> <who> ack <ts> < slack_dm.py               # mark everything up to ts read
+    python3 - <channel> <who> get <ts> < slack_dm.py               # one top-level message as JSON, read-only
     python3 - - <who> channels < slack_dm.py                       # list the channels the bot is in
 <channel> is "dm" (the bot's DM with the human), a channel ID, or #name. Each channel has its own state file, so
 agents on different channels never take each other's messages. <who> names the poller: a second poller on the
@@ -172,6 +173,11 @@ def log(kind, ch, text, ts=None):
         f.write(json.dumps(entry, ensure_ascii=False) + "\n")
 
 
+def from_user(m):
+    """The human wrote it: a bot posting in the human's name (bot_id) does not count."""
+    return m.get("user") == USER and not m.get("bot_id")
+
+
 def main():
     os.makedirs(DIR, exist_ok=True)
     name, who, cmd = sys.argv[1:4]
@@ -227,7 +233,7 @@ def main():
                 if float(m["ts"]) <= float(oldest):
                     continue
                 cursor = max(cursor, m["ts"], key=float)
-                if m.get("user") == USER and not m.get("bot_id"):
+                if from_user(m):
                     log("received", ch, m.get("text", ""), m["ts"])
                     print(json.dumps({"ts": m["ts"], "text": m.get("text", "")}, ensure_ascii=False), flush=True)
             if cursor != oldest:
@@ -236,6 +242,18 @@ def main():
             s["last_ts"] = max(oldest, sys.argv[4], key=float)
         s["poller"], s["polled_at"] = who, now
         save(path, s)
+    elif cmd == "get":
+        # Read-only, so a caller can check who wrote a message (e.g. the human's consent) without touching the
+        # message number, the read position or the poller. Only top-level messages: history has no thread replies.
+        ts = sys.argv[4]
+        msgs = api("conversations.history", channel=ch, oldest=ts, latest=ts, inclusive="true",
+                   limit=1).get("messages", [])
+        m = next((m for m in msgs if m["ts"] == ts), None)
+        if m is None:
+            raise SystemExit(f"no message {ts} in {ch}")
+        link = api("chat.getPermalink", channel=ch, message_ts=ts)["permalink"]
+        print(json.dumps({"channel": ch, "ts": ts, "from_user": from_user(m), "text": m.get("text", ""),
+                          "permalink": link}, ensure_ascii=False))
     else:
         raise SystemExit(f"unknown command {cmd!r}")
 

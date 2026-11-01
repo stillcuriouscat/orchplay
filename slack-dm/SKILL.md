@@ -23,6 +23,8 @@ printf '%s' "note" | $S upload demo.mp4   # share a file (e.g. a demo video) wit
 $S poll                             # the user's new messages, once: one JSON line {"ts","text"} each
 $S watch [--until "2026-10-14 20:45"] [--interval 30]   # poll until then, for a background watcher
 $S channels                         # the channels the bot is in (id, name)
+$S --channel C get <ts>             # one top-level message, read-only:
+                                    # {"channel","ts","from_user","text","permalink"}; fails if there is none
 
 # Options go before the command; SLACK_DM_CHANNEL / SLACK_DM_AS set them too
 $S --channel '#proj-api' --as Codex post
@@ -35,6 +37,9 @@ $S --channel '#proj-api' --as Codex post
   the poller's identity: when another identity polled the same channel in the last 120 seconds, `poll` fails with
   `… is polling this channel`. Then use another channel; do not take this one over.
 - Ask the user to reply as normal channel messages, not in threads: only top-level messages are read.
+- `get <ts>` checks who wrote a message, e.g. before acting on a consent given in Slack: `from_user` is true only
+  for a message the user wrote (the same test `poll` uses: their member ID and no `bot_id`). It changes no message
+  number, read position or poller, so it works while another agent polls the channel.
 - Write the questions in a message as `{N}.1`, `{N}.2`: `post` replaces `{N}` with the number of this message, so
   you never guess the next number.
 - Delivery is "deliver, then mark read": a reply that was printed but not marked read (the link dropped) comes again

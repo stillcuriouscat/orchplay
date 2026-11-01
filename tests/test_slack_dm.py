@@ -64,8 +64,19 @@ class FakeSlack:
                         fake.completed.append(params)
                         out = {"ok": True, "files": [{"id": "F1"}]}
                     elif method == "conversations.history":
+                        msgs = fake.history
+                        if "latest" in params:  # a window, as get asks for one message; both ends only if inclusive
+                            lo, hi = float(params["oldest"]), float(params["latest"])
+                            if params.get("inclusive") in ("true", "1"):
+                                msgs = [m for m in msgs if lo <= float(m["ts"]) <= hi]
+                            else:
+                                msgs = [m for m in msgs if lo < float(m["ts"]) < hi]
+                            msgs = msgs[:int(params.get("limit", 100))]
                         out = ({"ok": False, "error": fake.history_error} if fake.history_error
-                               else {"ok": True, "messages": fake.history})
+                               else {"ok": True, "messages": msgs})
+                    elif method == "chat.getPermalink":
+                        out = {"ok": True, "permalink": f"https://example.slack.com/archives/{params['channel']}/p"
+                                                        f"{params['message_ts'].replace('.', '')}"}
                     else:
                         out = {"ok": False, "error": f"unexpected {method}"}
                 data = json.dumps(out).encode()
@@ -445,3 +456,58 @@ def test_help_prints_the_usage(wrapper):
     assert r.returncode == 0 and "slack-dm channels" in r.stdout and not r.stdout.startswith("#")
     bad = call("frobnicate", opts=())
     assert bad.returncode == 2 and "slack-dm channels" in bad.stderr
+
+
+# --- get: one message by its ts, for a caller that checks who wrote it (e.g. the human's consent) -----------
+
+def state_files(home):
+    return {p.name: p.read_bytes() for p in state_dir(home).iterdir()}
+
+
+def test_get_prints_the_humans_message_with_its_permalink(slack):
+    fake, _ = slack
+    fake.history = [{"ts": "2000.1", "user": USER, "text": "3.1 merge"}, {"ts": "2000.2", "user": USER, "text": "later"}]
+    r = run(slack, "get", "2000.1")
+    assert r.returncode == 0, r.stderr
+    assert json.loads(r.stdout) == {"channel": "C123", "ts": "2000.1", "from_user": True, "text": "3.1 merge",
+                                    "permalink": "https://example.slack.com/archives/C123/p20001"}
+
+
+def test_get_says_a_message_from_a_bot_or_someone_else_is_not_from_the_user(slack):
+    fake, _ = slack
+    fake.history = [{"ts": "2000.1", "user": USER, "bot_id": "B1", "text": "posted by a bot as the human"},
+                    {"ts": "2000.2", "user": "UOTHER1", "text": "someone else"},
+                    {"ts": "2000.3", "bot_id": "B1", "text": "#4 merge?"}]
+    for ts in ("2000.1", "2000.2", "2000.3"):
+        r = run(slack, "get", ts)
+        assert r.returncode == 0 and json.loads(r.stdout)["from_user"] is False, (ts, r.stdout, r.stderr)
+
+
+def test_get_of_a_missing_message_fails(slack):
+    fake, _ = slack
+    fake.history = [{"ts": "2000.1", "user": USER, "text": "near, but not it"}]
+    r = run(slack, "get", "2000.2")
+    assert r.returncode != 0 and r.stdout == "" and "2000.2" in r.stderr
+
+
+def test_get_changes_no_state_and_ignores_the_poll_lease(slack):
+    fake, home = slack
+    post(slack, "one")
+    fake.history = [{"ts": "2000.1", "user": USER, "text": "1.A"}]
+    assert run(slack, "peek", who="agent-a").returncode == 0  # agent-a now holds the poll lease
+    before = state_files(home)
+    r = run(slack, "get", "2000.1", who="agent-b")
+    assert r.returncode == 0, r.stderr
+    assert state_files(home) == before  # no message number, read position, lease or log line changed
+    assert "1.A" in run(slack, "peek", who="agent-a").stdout  # still unread for the poller
+    post(slack, "two")
+    assert fake.posts[-1].split()[1] == "#2"
+
+
+def test_get_goes_through_the_wrapper(wrapper):
+    fake, _, call = wrapper
+    fake.history = [{"ts": "2000.1", "user": USER, "text": "ok"}]
+    r = call("get", "2000.1")
+    assert r.returncode == 0, r.stderr
+    assert json.loads(r.stdout)["from_user"] is True
+    assert call("get").returncode == 2

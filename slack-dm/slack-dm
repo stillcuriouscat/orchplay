@@ -8,6 +8,8 @@
 #                                                           poll forever (for a background watcher); TIME is anything
 #                                                           `date -d` takes; --once exits after the first poll that
 #                                                           got messages
+#   slack-dm [--channel C] get TS                           print the top-level message TS as one JSON line: who
+#                                                           wrote it (from_user), text, permalink; read-only
 #   slack-dm channels                                       list the channels the bot is in
 # C: dm (default; the bot's DM with the human), a channel ID, or '#name'.
 # Settings: SLACK_DM_HOST (ssh destination that runs slack_dm.py; empty or "local" runs it here), SLACK_DM_CHANNEL,
@@ -97,6 +99,10 @@ case ${1:-} in
     ;;
   channels)
     helper channels
+    ;;
+  get)
+    [[ $# -eq 2 ]] || { usage >&2; exit 2; }
+    helper get "$2"
     ;;
   watch)
     shift

@@ -221,6 +221,7 @@ printf '%s' "note" | $S upload demo.mp4
 $S poll                                   # new replies as JSON lines
 $S watch --until '21:30'                  # keep polling (run it in the background, e.g. Claude Code's Monitor)
 $S watch --once --until '21:30'           # exit at the first replies (agents that see output only at exit)
+$S --channel C get <ts>                   # one message as JSON: who wrote it, text, permalink (read-only)
 
 O=~/.claude/skills/orch/orch
 $O status
