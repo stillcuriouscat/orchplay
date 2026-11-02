@@ -73,6 +73,9 @@ The crontab lines are in `crontab.example` next to `orch-tick`. Log: `~/.local/s
   - no new work -> retire.
 - Check results yourself: an agent saying "done" is not proof. Look at service state, git log, curl; report only
   what you checked.
+- **Quality gate.** The user gives standards, not reviews. Before you report work as done, check it against the
+  user's standard, yourself or with a reviewer agent you dispatch (for example `--name x-review`). Send work that
+  falls short back to its agent with the findings (`orch prompt`); the user sees only work that passed.
 - An agent that needs your decision starts its reply with `[NEEDS ORCHESTRATOR]`. Watch for that marker and for
   blocked agents; an unanswered question can stall a merge for hours.
 - Do not close workspaces, tabs or panes you did not create.

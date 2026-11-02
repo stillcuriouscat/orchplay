@@ -1,21 +1,26 @@
 # orchplay
 
-Tools for running a team of coding agents while you are away from the keyboard. An **orchestrator** agent hands out
-work to Claude Code, Codex and omp agents in [Herdr](https://herdr.dev), follows up, checks the results, and talks to
-you on **Slack**, where every message and question is numbered so that you can answer many of them in one line from
-your phone.
+**One agent manages your coding agents, so you do not have to babysit them.** You talk only to the **orchestrator**,
+a Claude Code agent in [Herdr](https://herdr.dev). Three times a workday it wakes up and goes through your projects:
+it hands the next tasks to Claude Code, Codex and omp agents, follows up, gives stuck agents a push, and checks
+finished work before you see it, sending back what falls short. Only the decisions that are yours reach you, on
+**Slack**, numbered, so that you answer them from your phone in one line.
+
+![orchplay demo, 20 seconds: the orchestrator hands a task to an omp agent in Herdr, checks the finished work, and asks on Slack only when a decision is yours](docs/orchplay-demo.gif)
 
 ## Why
 
-Coding agents need a human now and then: a decision, an approval, a password, "is this demo good enough?". When you
-are not at the computer they stop and wait, or they guess. And you answer late, from your phone, several messages
-at once. A reply such as "yes" means nothing when five questions are open.
+Running several coding agents is a lot of small management: start the next task, notice the agent that is stuck,
+check whether "done" is really done, find the one question that needs you. Done by hand, project by project, it
+takes your day. And when you are away, the agents stop and wait, or they guess.
 
-So everything here is built around two rules:
+orchplay gives that management to an agent and keeps your part small:
 
-- **Agents ask over Slack, never only in the terminal.** Reports, questions and demo videos go to your phone.
+- **You set the standard and make the decisions; the orchestrator does the rest.** It dispatches, follows up and
+  checks the work, itself or with a reviewer agent, and sends back what does not meet your standard.
+- **It asks over Slack, never only in the terminal.** Reports, questions and demo videos go to your phone.
 - **Every message and question has a number.** You answer `20.1.A 21.1.B`, hours later, and each answer still finds
-  its question.
+  its question. The midday sweep posts again what is still waiting for you.
 
 ## What is in this repository
 
