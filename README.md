@@ -285,7 +285,8 @@ gone.
 
 - Linux only so far: the scripts use GNU `date -d` and `timeout`.
 - slack-dm polls (every 30 s by default), so replies arrive with that delay.
-- Only top-level messages are read; replies in threads are not.
+- Only top-level messages are read, and replies in threads that are also sent to the channel. Such a reply comes
+  with `reply_to`: the parent's ts, its `#N` and its first words, so the agent knows what it answers.
 - A poll reads at most 50 messages after the read position (the bot's own count too), the oldest first; when more
   arrive between two polls, the rest come with the next poll.
 - One human per configuration (`SLACK_DM_USER`), one poller per channel.

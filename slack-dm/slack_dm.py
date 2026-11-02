@@ -26,7 +26,7 @@ Settings are read on the machine this runs on: the environment wins, then NAME=v
     SLACK_DM_TOKEN_FILE  (default ~/.config/slack-dm/token)
     SLACK_DM_STATE_DIR   state files, the message log and the upload directory (default ~/.local/state/slack-dm)
 """
-import base64, fcntl, functools, json, os, signal, subprocess, sys, time, urllib.parse, urllib.request
+import base64, fcntl, functools, json, os, re, signal, subprocess, sys, time, urllib.parse, urllib.request
 
 HOME = os.path.expanduser("~")
 CONFIG_DIR = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.join(HOME, ".config"), "slack-dm")
@@ -178,6 +178,22 @@ def from_user(m):
     return m.get("user") == USER and not m.get("bot_id")
 
 
+def reply_to(m):
+    """{} for a message in the channel itself. A reply in a thread reaches the channel only when the human also sends
+    it there, and then carries its parent as "root"; for it, {"reply_to": ...}: the parent's ts, its "#<n>" when this
+    script posted it, and how it begins (its files when it has no text), so the agent knows what the reply answers."""
+    if m.get("thread_ts", m["ts"]) == m["ts"]:
+        return {}
+    root = m.get("root") or {}
+    text = re.sub(r"^<@\w+>\s*", "", root.get("text", ""))  # the mention that makes the phone ring
+    number = re.match(r"#(\d+)\s*", text)
+    text = re.sub(r"^\[[^\]\n]* · [^\]\n]*\]\s*", "", text[number.end():] if number else text)  # "[name · dir]"
+    text = re.sub(r"<(?:https?|mailto):[^>]*>", "[link]", text)  # a Slack <url|label>: the URL tells little
+    files = [f.get("name") or f.get("title") or "?" for f in root.get("files", [])]
+    head = " ".join(text.split())[:40] or (f"[file {', '.join(files)}]" if files else "")
+    return {"reply_to": {"ts": m["thread_ts"], "number": f"#{number.group(1)}" if number else None, "head": head}}
+
+
 def main():
     os.makedirs(DIR, exist_ok=True)
     name, who, cmd = sys.argv[1:4]
@@ -239,7 +255,8 @@ def main():
                 if from_user(m):
                     if float(m["ts"]) > float(seen):
                         log("received", ch, m.get("text", ""), m["ts"])
-                    print(json.dumps({"ts": m["ts"], "text": m.get("text", "")}, ensure_ascii=False), flush=True)
+                    print(json.dumps({"ts": m["ts"], "text": m.get("text", ""), **reply_to(m)}, ensure_ascii=False),
+                          flush=True)
             s["seen_ts"] = max(seen, cursor, key=float)
             if cursor != oldest:
                 print(json.dumps({"cursor": cursor}))
@@ -258,7 +275,7 @@ def main():
             raise SystemExit(f"no message {ts} in {ch}")
         link = api("chat.getPermalink", channel=ch, message_ts=ts)["permalink"]
         print(json.dumps({"channel": ch, "ts": ts, "from_user": from_user(m), "text": m.get("text", ""),
-                          "permalink": link}, ensure_ascii=False))
+                          "permalink": link, **reply_to(m)}, ensure_ascii=False))
     else:
         raise SystemExit(f"unknown command {cmd!r}")
 

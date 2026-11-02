@@ -26,7 +26,7 @@ $S watch [--until "2026-10-14 20:45"] [--interval 30] [--remind 600]
                                     # nothing marked read
 $S watch --once [--until "2026-10-14 20:45"]   # wait for messages, print them like poll, mark them read, exit
 $S channels                         # the channels the bot is in (id, name)
-$S --channel C get <ts>             # one top-level message, read-only:
+$S --channel C get <ts>             # one message (top-level, or a thread reply also sent to the channel), read-only:
                                     # {"channel","ts","from_user","text","permalink"}; fails if there is none
 
 # Options go before the command; SLACK_DM_CHANNEL / SLACK_DM_AS set them too
@@ -39,7 +39,11 @@ $S --channel '#proj-api' --as Codex post
 - `--as`: the name in the prefix, default `Claude Code`. The prefix is `[<name> · <current dir name>]`. It is also
   the poller's identity: when another identity polled the same channel in the last 120 seconds, `poll` fails with
   `… is polling this channel`. Then use another channel; do not take this one over.
-- Ask the user to reply as normal channel messages, not in threads: only top-level messages are read.
+- A reply in a thread is read only when the user also sends it to the channel ("Also send to #channel"). Such a
+  message has one more key, `reply_to`: `{"ts": the parent's ts, "number": "#264" (when the parent is a numbered
+  message slack-dm posted, else null), "head": the first 40 characters of the parent ("[link]" for a link, "[file
+  <name>]" when it is only a file)}`. **When a message has `reply_to`, it answers that message**; do not guess from
+  the text alone. `get` shows it too.
 - `get <ts>` checks who wrote a message, e.g. before acting on a consent given in Slack: `from_user` is true only
   for a message the user wrote (the same test `poll` uses: their member ID and no `bot_id`). It changes no message
   number, read position or poller, so it works while another agent polls the channel.

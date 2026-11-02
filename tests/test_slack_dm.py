@@ -691,3 +691,64 @@ def test_a_message_peeked_again_is_logged_once(slack):
     fake.history = fake.history + [{"ts": "2000.2", "user": USER, "text": "1.B"}]
     assert "1.A" in run(slack, "peek").stdout
     assert received(home) == ["1.A", "1.B"]
+
+
+# --- a reply in a thread: which message it answers --------------------------------------------------------------
+# Regression: the human answered a numbered message in its thread (and sent the reply to the channel too). poll gave
+# only the text, and the agent took it for an answer to another message. Slack returns such a reply (subtype
+# thread_broadcast) with its parent message as "root".
+
+def broadcast(ts, text, root):
+    """A reply in the thread of root that is also sent to the channel, as conversations.history returns it."""
+    return {"ts": ts, "user": USER, "subtype": "thread_broadcast", "thread_ts": root["ts"], "text": text,
+            "root": {**root, "thread_ts": root["ts"], "reply_count": 1}}
+
+
+def test_a_reply_in_a_thread_says_which_numbered_message_it_answers(slack):
+    fake, _ = slack
+    parent = {"ts": "2000.1", "bot_id": "B1",
+              "text": f"<@{USER}> #264 [Orchestrator · orchestrator] Two dashboard drafts, pick one"}
+    fake.history = [parent, broadcast("2000.2", "make it 2D", parent), {"ts": "2000.3", "user": USER, "text": "other"}]
+    lines = [json.loads(l) for l in run(slack, "peek").stdout.splitlines()]
+    assert lines[0] == {"ts": "2000.2", "text": "make it 2D",
+                        "reply_to": {"ts": "2000.1", "number": "#264", "head": "Two dashboard drafts, pick one"}}
+    assert lines[1] == {"ts": "2000.3", "text": "other"}  # a message in the channel itself stays as it was
+
+
+def test_a_reply_to_a_shared_file_names_the_file(slack):
+    fake, _ = slack
+    parent = {"ts": "2000.1", "bot_id": "B1", "text": f"<@{USER}> #281 [Orchestrator · orchestrator]",
+              "files": [{"id": "F1", "name": "town-desktop.png", "title": "town-desktop.png"}]}
+    fake.history = [broadcast("2000.2", "this one looks good", parent)]
+    line = json.loads(run(slack, "peek").stdout.splitlines()[0])
+    assert line["reply_to"] == {"ts": "2000.1", "number": "#281", "head": "[file town-desktop.png]"}
+
+
+def test_a_reply_under_the_humans_own_message_quotes_its_start(slack):
+    # "Did you do this one?" in the thread of the human's own earlier message, which has no number.
+    fake, _ = slack
+    parent = {"ts": "2000.1", "user": USER,
+              "text": "288 check the content again for private details, and put the renamed video into the README"}
+    fake.history = [broadcast("2000.2", "did you do this one?", parent)]
+    reply_to = json.loads(run(slack, "peek").stdout.splitlines()[0])["reply_to"]
+    assert reply_to["ts"] == "2000.1" and reply_to["number"] is None
+    assert parent["text"].startswith(reply_to["head"]) and 20 <= len(reply_to["head"]) < len(parent["text"])
+
+
+def test_poll_and_get_say_which_message_a_reply_answers(wrapper):
+    fake, _, call = wrapper
+    parent = {"ts": "2000.1", "bot_id": "B1", "text": f"<@{USER}> #264 [Orchestrator · orchestrator] 2.5D drafts"}
+    fake.history = [parent, broadcast("2000.2", "make it 2D", parent)]
+    got = call("get", "2000.2")
+    assert json.loads(got.stdout)["reply_to"] == {"ts": "2000.1", "number": "#264", "head": "2.5D drafts"}, got.stderr
+    polled = call("poll")
+    assert json.loads(polled.stdout.splitlines()[0])["reply_to"]["number"] == "#264", polled.stderr
+
+
+def test_a_link_at_the_start_of_the_parent_leaves_room_for_its_words(slack):
+    # Regression: the parent began with a Slack link, and its first 40 characters were all URL.
+    fake, _ = slack
+    url = "https://example.slack.com/archives/C1/p1793581355109929"
+    parent = {"ts": "2000.1", "user": USER, "text": f"<{url}|{url}> roll back <{url}>\n\nand fix"}
+    fake.history = [broadcast("2000.2", "this has to change on the server, how far are you?", parent)]
+    assert json.loads(run(slack, "peek").stdout.splitlines()[0])["reply_to"]["head"] == "[link] roll back [link] and fix"
