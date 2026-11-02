@@ -223,9 +223,11 @@ The agent-facing manuals are [`slack-dm/SKILL.md`](slack-dm/SKILL.md) and [`orch
 S=~/.claude/skills/slack-dm/slack-dm
 printf '%s' "text with {N}.1 questions" | $S [--channel C] [--as NAME] post
 printf '%s' "note" | $S upload demo.mp4
-$S poll                                   # new replies as JSON lines
-$S watch --until '21:30'                  # keep polling (run it in the background, e.g. Claude Code's Monitor)
-$S watch --once --until '21:30'           # exit at the first replies (agents that see output only at exit)
+$S poll                                   # new replies as JSON lines, then marked read
+$S watch --until '21:30'                  # keep polling, print a notice while replies wait (run it in the
+                                          # background, e.g. Claude Code's Monitor; read them with poll)
+$S watch --once --until '21:30'           # print the first replies like poll and exit (agents that see output
+                                          # only at exit)
 $S --channel C get <ts>                   # one message as JSON: who wrote it, text, permalink (read-only)
 
 O=~/.claude/skills/orch/orch
@@ -247,7 +249,11 @@ $O retire app-fix
   `https://<workspace>.slack.com/archives/<channel>/p<ts without the dot>` links to the message.
 - **At-least-once delivery.** A poll is two steps: `peek` returns the new messages without moving the read position,
   the wrapper prints them, and only then `ack` moves it. If the connection drops in between, the next poll returns
-  the same messages again.
+  the same messages again; if the output cannot be written, nothing is marked read.
+- **Only a command that ends marks messages read.** `poll` and `watch --once` hand their whole output over when they
+  end. A `watch` that keeps running only prints `SLACK UNREAD <n> …` with the poll command to run, and repeats it
+  until the messages are read: its output can sit in a pipe (a `grep` that holds the last line) and die with a
+  killed watcher. When that watch printed the messages and marked them read itself, 7 replies were lost in a day.
 - **Only your messages.** Messages from bots and other people are skipped (and marked read). The bot's own messages
   are skipped by author, so posting never moves the read position and never hides a reply.
 - **Numbers never collide.** A file lock covers each post and poll on a channel; the counter goes up only after
@@ -267,6 +273,8 @@ make test
 All tests are black-box tests through the command-line entry points, with a fake Slack API (a local HTTP server),
 fake `ssh`/`scp`, and fake `herdr`, `notify-send` and `slack-dm` commands. They run in a Docker sandbox: non-root,
 `--network none`, `--cap-drop=ALL`, `no-new-privileges`, read-only, with `/tmp` as tmpfs. CI runs the same command.
+One test replays the lost-replies case with the `grep` of Claude Code's shell; it runs only when
+`SLACK_DM_TEST_CLAUDE_BIN` names a claude binary mounted into the container.
 
 After changing `dispatch`, `prompt`, `collect` or `retire`, also try them once in real Herdr: dispatch an agent that
 answers with one line in a scratch project (not a real one: `/handoff` writes the project's files), `collect` its
@@ -278,8 +286,8 @@ gone.
 - Linux only so far: the scripts use GNU `date -d` and `timeout`.
 - slack-dm polls (every 30 s by default), so replies arrive with that delay.
 - Only top-level messages are read; replies in threads are not.
-- A poll reads at most the 50 newest messages after the read position. If more than 50 messages (the bot's own
-  count too) arrive between two polls, the older ones are skipped.
+- A poll reads at most 50 messages after the read position (the bot's own count too), the oldest first; when more
+  arrive between two polls, the rest come with the next poll.
 - One human per configuration (`SLACK_DM_USER`), one poller per channel.
 - Slack rate limits apply. An internal app (installed only in your own workspace) can poll every 30 s. An app that
   is distributed to other workspaces without a Slack Marketplace listing may call `conversations.history` only

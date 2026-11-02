@@ -24,6 +24,9 @@ printf '%s' "text" | $S --channel '#orchestrator' --as Orchestrator post
 $S --channel '#orchestrator' --as Orchestrator watch --until '<today 21:30>'   # run with Monitor; re-arm when it times out
 ```
 
+- The watch prints `SLACK UNREAD … read them with: <poll command>`: run that command as it is to read the messages.
+  Run the watch as it is too, without `2>&1` or `| grep` (the `grep` of Claude Code's shell holds the last line).
+
 - The rules are in the slack-dm skill: Slack does not render tables (use code blocks); split long reports.
 - **Numbers.**
   - Every message starts with `#N`, added by slack-dm; it is the same number the command prints.

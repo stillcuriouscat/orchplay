@@ -20,8 +20,11 @@ The default is the bot's DM with the user. When another agent already uses the D
 S=~/.claude/skills/slack-dm/slack-dm
 printf '%s' "text" | $S post        # one message, prefixed "#N [Claude Code · <current dir name>]"; prints "#N <ts>"
 printf '%s' "note" | $S upload demo.mp4   # share a file (e.g. a demo video) with the note as its message; also numbered
-$S poll                             # the user's new messages, once: one JSON line {"ts","text"} each
-$S watch [--until "2026-10-14 20:45"] [--interval 30]   # poll until then, for a background watcher
+$S poll                             # the user's new messages, marked read: one JSON line {"ts","text"} each
+$S watch [--until "2026-10-14 20:45"] [--interval 30] [--remind 600]
+                                    # for a background watcher: one notice line while messages wait, no text,
+                                    # nothing marked read
+$S watch --once [--until "2026-10-14 20:45"]   # wait for messages, print them like poll, mark them read, exit
 $S channels                         # the channels the bot is in (id, name)
 $S --channel C get <ts>             # one top-level message, read-only:
                                     # {"channel","ts","from_user","text","permalink"}; fails if there is none
@@ -42,8 +45,14 @@ $S --channel '#proj-api' --as Codex post
   number, read position or poller, so it works while another agent polls the channel.
 - Write the questions in a message as `{N}.1`, `{N}.2`: `post` replaces `{N}` with the number of this message, so
   you never guess the next number.
-- Delivery is "deliver, then mark read": a reply that was printed but not marked read (the link dropped) comes again
-  on the next poll. Replies can come twice; they are never lost.
+- Delivery is "in your hands, then marked read". Only `poll` and `watch --once` mark messages read: they mark them
+  after printing them, and you get their whole output when they end. A reply that was printed but not marked read
+  (the link dropped) comes again on the next poll; one that could not be printed (the reader was gone) stays unread.
+  Replies can come twice; they are never lost.
+- A `watch` that keeps running prints no message text and marks none of the user's messages read. It prints
+  `SLACK UNREAD <n> (oldest <time>), read them with: <poll command>`, and again every `--remind` seconds (default
+  600, 0 for once) until they are read. Its output passes through pipes that can hold a line back, and a watcher
+  can be killed at any time; a watch that marked messages read as soon as it printed them lost 7 replies in a day.
 - If a command fails with a setup error (no user ID, no token), tell the user; the README of slack-dm explains the
   setup.
 
@@ -56,6 +65,13 @@ Monitor(command: "~/.claude/skills/slack-dm/slack-dm watch --until '<end time>'"
         description: "new Slack messages", timeout_ms: 1800000)
 ```
 
+- On a `SLACK UNREAD …` event, **run the poll command at the end of that line at once**, as it is: it changes to
+  the same directory and uses the same `--channel` and `--as`, so it polls as the same poller. Its output is the
+  user's messages; they are marked read only then. Unread messages are not lost: the watch reminds you every 10
+  minutes, and at once after you arm it again.
+- Do not add `2>&1` or `| grep` to the Monitor command. Claude Code's shell runs its own ugrep for `grep`, which holds
+  the last line in a pipe until the next one arrives (GNU grep does not). ssh warnings go to stderr and never become
+  events anyway. If you must filter, use `command grep --line-buffered`.
 - Monitor runs at most 30 minutes. When it times out, **arm it again at once**, until the output says
   `SLACK WATCH END`.
 - **Start watching as soon as you post a report**, even when the user only said "report to me". The user replies
@@ -64,7 +80,8 @@ Monitor(command: "~/.claude/skills/slack-dm/slack-dm watch --until '<end time>'"
 - When you stop, post a message that says you no longer read Slack.
 - Other agents: if a background job only hands its output to the agent when it exits, a `watch` that runs until
   `--until` delivers nothing before then, and the user gets no answer. Use `watch --once --until '<end time>'`
-  instead: it exits as soon as messages arrive; handle them, then start the same command again, until it prints
+  instead: as soon as messages arrive it prints them like `poll`, marks them read and exits; handle them, then start
+  the same command again, until it prints
   `SLACK WATCH END`. No message is lost between runs (the state file remembers what was read). Without background
   jobs, call `poll` from time to time.
 

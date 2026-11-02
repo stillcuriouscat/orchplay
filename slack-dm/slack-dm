@@ -3,11 +3,16 @@
 #   slack-dm [--channel C] [--as NAME] post < text          send one message, prefixed "#<n> [NAME · <dir>]";
 #                                                           prints "#<n> <ts>"
 #   slack-dm [--channel C] [--as NAME] upload FILE < text   share FILE (e.g. a demo video) with text as its message
-#   slack-dm [--channel C] [--as NAME] poll                 print the human's new messages as JSON lines, once
-#   slack-dm [--channel C] [--as NAME] watch [--until TIME] [--interval SEC] [--once]
-#                                                           poll forever (for a background watcher); TIME is anything
-#                                                           `date -d` takes; --once exits after the first poll that
-#                                                           got messages
+#   slack-dm [--channel C] [--as NAME] poll                 print the human's new messages as JSON lines, then mark
+#                                                           them read
+#   slack-dm [--channel C] [--as NAME] watch [--until TIME] [--interval SEC] [--remind SEC]
+#                                                           for a background watcher: when the human's messages are
+#                                                           waiting, print "SLACK UNREAD <n> ..." with the poll command
+#                                                           that reads them, and again every --remind SEC (default 600)
+#                                                           until they are read; it never marks them read itself
+#   slack-dm [--channel C] [--as NAME] watch --once [--until TIME] [--interval SEC]
+#                                                           wait for the human's messages, then print them like poll
+#                                                           and exit. TIME is anything `date -d` takes.
 #   slack-dm [--channel C] get TS                           print the top-level message TS as one JSON line: who
 #                                                           wrote it (from_user), text, permalink; read-only
 #   slack-dm channels                                       list the channels the bot is in
@@ -60,17 +65,57 @@ helper() {
   fi
 }
 
-# Print the human's messages from a peek, then mark them read. The ack comes after delivery, so a link that drops
-# in between makes the next poll fetch them again instead of losing them.
-deliver() {
-  local msgs cursor
-  # Only the helper's JSON message lines are messages; anything else (ssh warnings on stderr) goes to stderr.
-  msgs=$(grep '^{"ts"' <<<"$1" || true)
+# A word for the shell, in single quotes.
+quote() {
+  printf "'%s'" "${1//\'/\'\\\'\'}"
+}
+
+# What in a peek's output is not the helper's JSON (ssh warnings on stderr) goes back to stderr, never to the agent
+# as a message.
+pass_on_warnings() {
   grep -v '^{"ts"\|^{"cursor"' <<<"$1" | grep . >&2 || true
+}
+
+# Mark read everything the peek fetched (up to the ts on its {"cursor": ...} line).
+mark_read() {
+  local cursor
   cursor=$(sed -n 's/^{"cursor": "\(.*\)"}$/\1/p' <<<"$1")
-  [[ -n $msgs ]] && printf '%s\n' "$msgs"
   [[ -z $cursor ]] || helper ack "$cursor" >/dev/null 2>&1 || true
+}
+
+# Print the human's messages from a peek, then mark them read. Only for a command that ends after printing them
+# (poll, watch --once): its caller gets the whole output when it ends. The ack comes after delivery, so a link that
+# drops in between makes the next poll fetch them again instead of losing them. Returns 1 when there were none; if
+# they cannot be written (the reader is gone), ends the command with 1 and leaves them unread.
+deliver() {
+  local msgs
+  msgs=$(grep '^{"ts"' <<<"$1" || true)
+  pass_on_warnings "$1"
+  if [[ -n $msgs ]]; then printf '%s\n' "$msgs" || exit 1; fi
+  mark_read "$1"
   [[ -n $msgs ]]
+}
+
+# For a watch that keeps running: say that the human's messages are waiting and how to read them, but neither print
+# nor mark them read. What it prints can stay in a pipe and die with it: a watcher ran it through a grep that held the
+# newest line until the next one came, and was killed every 30 minutes; 7 messages the watch had already marked read
+# were lost. Says it again every $remind seconds while they stay unread. Returns 1 when the notice cannot be written.
+announce() {
+  local tss newest now
+  pass_on_warnings "$1"
+  tss=$(sed -n 's/^{"ts": "\([0-9.]*\)".*/\1/p' <<<"$1")
+  if [[ -z $tss ]]; then
+    # Nothing from the human: mark the rest (the bot's own messages) read, so the next peek stays short.
+    mark_read "$1"
+    told=""
+    return 0
+  fi
+  newest=${tss##*$'\n'} now=$(date +%s)
+  if [[ $newest != "$told" ]] || (( remind > 0 && now - told_at >= remind )); then
+    printf 'SLACK UNREAD %s (oldest %s), read them with: %s\n' "$(wc -l <<<"$tss")" \
+      "$(date -d "@${tss%%.*}" +%T)" "$read_cmd" || return 1
+    told=$newest told_at=$now
+  fi
 }
 
 case ${1:-} in
@@ -106,16 +151,25 @@ case ${1:-} in
     ;;
   watch)
     shift
-    until_epoch="" interval=30 once=""
+    until_epoch="" interval=30 once="" remind=600
     while [[ $# -gt 0 ]]; do
       case $1 in
         --until) until_epoch=$(date -d "$2" +%s); shift 2 ;;
         --interval) interval=$2; shift 2 ;;
+        --remind) remind=$2; shift 2 ;;
         --once) once=1; shift ;;
         *) echo "unknown option $1" >&2; exit 2 ;;
       esac
     done
-    fails=0
+    # The agent reads with this command: same channel, name, directory and settings, so it polls as the same poller and
+    # reads the same state. One command without "&&", since a Claude Code notification shows "&" as "&amp;".
+    read_cmd="env -C $(quote "$PWD")"
+    for name in SLACK_DM_CONFIG SLACK_DM_HOST SLACK_DM_USER SLACK_DM_TOKEN_CMD SLACK_DM_TOKEN_FILE SLACK_DM_STATE_DIR \
+                SLACK_DM_API XDG_CONFIG_HOME XDG_STATE_HOME; do
+      [[ -z ${!name:-} ]] || read_cmd+=" $name=$(quote "${!name}")"
+    done
+    read_cmd+=" $(quote "$(readlink -f "$0")") --channel $(quote "$CHANNEL") --as $(quote "$AS") poll"
+    fails=0 told="" told_at=0
     while true; do
       if [[ -n $until_epoch && $(date +%s) -ge $until_epoch ]]; then
         echo "SLACK WATCH END $(date -d "@$until_epoch" '+%F %T')"
@@ -123,8 +177,10 @@ case ${1:-} in
       fi
       if out=$(helper peek 2>&1); then
         fails=0
-        if deliver "$out"; then
-          [[ -n $once ]] && exit 0
+        if [[ -n $once ]]; then
+          if deliver "$out"; then exit 0; fi
+        else
+          announce "$out" || exit 1
         fi
       else
         fails=$((fails + 1))

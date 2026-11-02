@@ -2,9 +2,12 @@
 with a fake ssh/scp, both against a fake Slack API."""
 import base64
 import json
+import os
+import signal
 import subprocess
 import sys
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -322,6 +325,7 @@ def wrapper(slack, tmp_path):
         e = {**env, **({"SLACK_DM_HOST": host} if host else {}), **extra_env}
         return subprocess.run(["bash", str(WRAPPER), *opts, *args],
                               input=stdin, capture_output=True, text=True, env=e, cwd=tmp_path, timeout=60)
+    call.env, call.cwd = {**env, "SLACK_DM_HOST": "testhost"}, tmp_path  # for a background watcher, see start()
     return fake, tmp_path / "ack-fails", call
 
 
@@ -511,3 +515,179 @@ def test_get_goes_through_the_wrapper(wrapper):
     assert r.returncode == 0, r.stderr
     assert json.loads(r.stdout)["from_user"] is True
     assert call("get").returncode == 2
+
+
+# --- a watcher whose output does not reach the agent ----------------------------------------------------------------
+# Regression: an orchestrator ran `watch ... 2>&1 | grep --line-buffered -v ...` in a Claude Code Monitor. That grep
+# (Claude Code's shell runs its own ugrep for it) passed each line on only when the next one arrived, and a Monitor
+# kills its command after 30 minutes. The watch had marked every message read as soon as it printed it, so the newest
+# message before each kill died in the pipe, and no later poll brought it back: 7 of the human's messages in a day.
+
+# Passes each line on only when the next one arrives, as that grep did.
+HOLD_NEWEST_LINE = ("import sys\n"
+                    "held = None\n"
+                    "for line in iter(sys.stdin.readline, ''):\n"
+                    "    if held is not None:\n"
+                    "        sys.stdout.write(held)\n"
+                    "        sys.stdout.flush()\n"
+                    "    held = line\n"
+                    "if held is not None:\n"
+                    "    sys.stdout.write(held)\n")
+
+# The grep of Claude Code's shell: a function that runs the claude binary as ugrep with these options.
+CLAUDE_CODE_GREP = ("(exec -a ugrep {} -G --ignore-files --hidden -I --exclude-dir=.git --exclude-dir=.svn "
+                    "--exclude-dir=.hg --exclude-dir=.bzr --exclude-dir=.jj --exclude-dir=.sl "
+                    "--line-buffered -v mux_client_request_session)")
+FILTERS = [pytest.param("python3 -u hold.py", id="holds-the-newest-line"),
+           pytest.param(CLAUDE_CODE_GREP.format(os.environ.get("SLACK_DM_TEST_CLAUDE_BIN")), id="claude-code-grep",
+                        marks=pytest.mark.skipif(not os.environ.get("SLACK_DM_TEST_CLAUDE_BIN"),
+                                                 reason="set SLACK_DM_TEST_CLAUDE_BIN to a claude binary"))]
+
+
+def start(call, command):
+    """Run command in the background the way a Monitor does: in its own process group, its stdout read by us."""
+    return subprocess.Popen(["bash", "-c", command], env=call.env, cwd=call.cwd, stdout=subprocess.PIPE,
+                            stderr=subprocess.DEVNULL, text=True, start_new_session=True)
+
+
+def kill(proc):
+    """Kill the whole command the way a Monitor does when it expires; return what had reached us by then."""
+    os.killpg(proc.pid, signal.SIGKILL)
+    out = proc.stdout.read()
+    proc.wait()
+    return out
+
+
+def wait_for(check, timeout=30):
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        if check():
+            return True
+        time.sleep(0.05)
+    return False
+
+
+def received(home):
+    """The human's messages the helper has fetched from Slack, from its log."""
+    try:
+        entries = [json.loads(l) for l in log_lines(home)]
+    except FileNotFoundError:
+        return []
+    return [e["text"] for e in entries if e["kind"] == "received"]
+
+
+def texts(output):
+    """The human's messages in the output of a watcher or of poll; any other line is a notice."""
+    return [json.loads(l)["text"] for l in output.splitlines() if l.startswith('{"ts"')]
+
+
+def watch_cmd(*opts):
+    return f"bash {WRAPPER} --channel C123 --as Orchestrator watch " + " ".join(opts)
+
+
+@pytest.mark.parametrize("pipe_filter", FILTERS)
+def test_a_watcher_killed_with_a_message_still_in_its_pipe_loses_no_message(wrapper, slack, tmp_path, pipe_filter):
+    fake, _, call = wrapper
+    _, home = slack
+    (tmp_path / "hold.py").write_text(HOLD_NEWEST_LINE)
+    watcher = start(call, watch_cmd("--interval 0.2", "2>&1 |", pipe_filter))
+    fake.history = [{"ts": "2000.1", "user": USER, "text": "first"}]
+    assert wait_for(lambda: received(home) == ["first"])
+    fake.history = fake.history + [{"ts": "2000.2", "user": USER, "text": "second"}]
+    assert wait_for(lambda: received(home) == ["first", "second"])
+    time.sleep(1)  # a few more rounds of the watch, with nothing new to print
+    got = texts(kill(watcher))
+    later = texts(call("poll").stdout)
+    assert sorted(got + later) == ["first", "second"], (got, later)
+
+
+def test_a_watcher_nobody_reads_takes_no_message_from_another_with_the_same_name(wrapper, slack, tmp_path):
+    # Both poll as "Orchestrator · <dir>", so the lease lets both in: a stale watcher (one left running, or another
+    # agent with the same --as in a directory of the same name) printing into a pipe nobody reads any more.
+    fake, _, call = wrapper
+    _, home = slack
+    live = start(call, watch_cmd("--interval 5"))
+    assert wait_for(lambda: (state_dir(home) / "state-C123.json").exists())  # its first poll is done
+    stale = start(call, watch_cmd("--interval 0.2", "> /dev/null"))
+    fake.history = [{"ts": "2000.1", "user": USER, "text": "9.1 A"}]
+    assert wait_for(lambda: "9.1 A" in received(home))
+    time.sleep(1)
+    got = texts(kill(live))
+    kill(stale)
+    assert got + texts(call("poll").stdout) == ["9.1 A"]
+
+
+def test_poll_leaves_the_messages_unread_when_its_output_cannot_be_written(wrapper):
+    # The reader has gone away (its end of the pipe is closed). With SIGPIPE ignored, as some shells leave it, the
+    # write fails instead of killing poll, and poll must not mark the messages read then.
+    fake, _, call = wrapper
+    fake.history = [{"ts": "2000.1", "user": USER, "text": "keep me"}]
+    r, w = os.pipe()
+    os.close(r)
+    try:
+        subprocess.run(["bash", "-c", f"trap '' PIPE; exec bash {WRAPPER} --channel C123 --as Orchestrator poll"],
+                       stdout=w, stderr=subprocess.DEVNULL, env=call.env, cwd=call.cwd, timeout=60)
+    finally:
+        os.close(w)
+    assert texts(call("poll").stdout) == ["keep me"]
+
+
+def test_watch_says_how_to_read_waiting_messages_and_reminds_until_they_are_read(wrapper, tmp_path):
+    fake, _, call = wrapper
+    (tmp_path / "ssh-warns").touch()
+    watcher = start(call, watch_cmd("--interval 0.2", "--remind 1"))
+    fake.history = [{"ts": "2000.1", "user": USER, "text": "5.1 B"}]
+    time.sleep(2.5)
+    out = kill(watcher).splitlines()
+    assert len(out) >= 2 and all(l.startswith("SLACK UNREAD 1 ") for l in out), out  # no text, no ssh warning
+    command = out[0].split("read them with: ", 1)[1]
+    assert not set("&<>") & set(command), command  # a Claude Code notification shows "&" as "&amp;"
+    env = {k: v for k, v in call.env.items() if k != "SLACK_DM_HOST"}  # the command carries the host itself
+    before = len(ssh_calls(tmp_path))
+    got = subprocess.run(["bash", "-c", command], capture_output=True, text=True, env=env, timeout=60)
+    assert texts(got.stdout) == ["5.1 B"], got.stderr
+    assert any(" testhost " in c and " peek" in c for c in ssh_calls(tmp_path)[before:])  # read on the same host
+    quiet = start(call, watch_cmd("--interval 0.2", "--remind 1"))
+    time.sleep(1.5)
+    assert kill(quiet) == ""  # read now, so there is nothing to say
+
+
+def test_the_poll_command_of_a_local_watch_reads_the_watchers_own_state(wrapper, tmp_path):
+    # Without a host, the settings of the watcher's environment (here its state directory) decide which state poll
+    # reads. The agent's shell may lack them; then its poll would read and mark another state, and the watch would
+    # keep saying the messages are unread.
+    fake, _, call = wrapper
+    agent_env = {k: v for k, v in call.env.items() if k != "SLACK_DM_HOST"}
+    watcher_env = {**agent_env, "SLACK_DM_STATE_DIR": str(tmp_path / "watcher-state")}
+    fake.history = [{"ts": "2000.1", "user": USER, "text": "x"}]
+    watch = f"exec {watch_cmd('--interval 0.2', '--until +2seconds')}"
+    first = subprocess.run(["bash", "-c", watch], capture_output=True, text=True, env=watcher_env, cwd=tmp_path,
+                           timeout=60)
+    notice = first.stdout.splitlines()[0]
+    assert notice.startswith("SLACK UNREAD 1 "), first.stdout
+    got = subprocess.run(["bash", "-c", notice.split("read them with: ", 1)[1]], capture_output=True, text=True,
+                         env=agent_env, timeout=60)
+    assert texts(got.stdout) == ["x"], got.stderr
+    again = subprocess.run(["bash", "-c", watch], capture_output=True, text=True, env=watcher_env, cwd=tmp_path,
+                           timeout=60)
+    assert not again.stdout.startswith("SLACK UNREAD"), again.stdout
+
+
+def test_watch_marks_read_what_is_not_from_the_human(wrapper, slack, tmp_path):
+    # Only the human's messages wait for poll; the bot's own reports are passed over, so each peek stays short.
+    fake, _, call = wrapper
+    fake.history = [{"ts": "2000.1", "bot_id": "B1", "text": "#1 report"}]
+    watcher = start(call, watch_cmd("--interval 0.2"))
+    time.sleep(1)
+    assert kill(watcher) == ""
+    assert run(slack, "peek", who=f"Orchestrator · {tmp_path.name}").stdout == ""
+
+
+def test_a_message_peeked_again_is_logged_once(slack):
+    # Unread messages come back on every peek until they are marked read; the log keeps one line per message.
+    fake, home = slack
+    fake.history = [{"ts": "2000.1", "user": USER, "text": "1.A"}]
+    run(slack, "peek")
+    fake.history = fake.history + [{"ts": "2000.2", "user": USER, "text": "1.B"}]
+    assert "1.A" in run(slack, "peek").stdout
+    assert received(home) == ["1.A", "1.B"]

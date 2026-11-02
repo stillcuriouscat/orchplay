@@ -227,6 +227,9 @@ def main():
         oldest = s.get("last_ts", "0")
         if cmd == "peek":
             # last_ts stays put until the caller acks: a reply lost on the way back is fetched again, not dropped.
+            # So an unread message comes back on every peek (a watch peeks every 30 s and leaves the human's messages
+            # to poll); seen_ts, the newest message peeked so far, keeps it to one line in the log.
+            seen = max(s.get("seen_ts", "0"), oldest, key=float)
             msgs = api("conversations.history", channel=ch, oldest=oldest, limit=50).get("messages", [])
             cursor = oldest
             for m in sorted(msgs, key=lambda m: float(m["ts"])):
@@ -234,8 +237,10 @@ def main():
                     continue
                 cursor = max(cursor, m["ts"], key=float)
                 if from_user(m):
-                    log("received", ch, m.get("text", ""), m["ts"])
+                    if float(m["ts"]) > float(seen):
+                        log("received", ch, m.get("text", ""), m["ts"])
                     print(json.dumps({"ts": m["ts"], "text": m.get("text", "")}, ensure_ascii=False), flush=True)
+            s["seen_ts"] = max(seen, cursor, key=float)
             if cursor != oldest:
                 print(json.dumps({"cursor": cursor}))
         else:
