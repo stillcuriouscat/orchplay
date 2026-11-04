@@ -297,7 +297,3 @@ gone.
   rows, the context-usage line). A UI change in Claude Code or omp can break `collect` and `ctx`.
 - `orch retire` and `--load-handover` need your own `handoff` and `load-handover` skills; Codex cannot run them.
 - On a `--machine`, `~` in `ORCH_TRUSTED_DIRS` matches `/home/<user>` only.
-
-## License
-
-[MIT](LICENSE)
