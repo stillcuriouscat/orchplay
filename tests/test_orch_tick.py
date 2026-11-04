@@ -1,5 +1,6 @@
 """Black-box tests: run orch-tick the way cron does, with fake herdr and notify-send in ~/.local/bin."""
 import json
+import re
 import subprocess
 import textwrap
 from pathlib import Path
@@ -62,3 +63,17 @@ def test_failed_delivery_is_logged_and_notified(tick):
 def test_routine_name_is_required(tick):
     r, calls, _ = tick()
     assert r.returncode != 0 and "routine name required" in r.stderr and calls == []
+
+
+def test_the_log_follows_xdg_state_home(tick, tmp_path):
+    r, calls, _ = tick("midday", XDG_STATE_HOME=str(tmp_path / "xdg-state"))
+    assert r.returncode == 0, r.stderr
+    log = tmp_path / "xdg-state/orchestrator/tick.log"
+    assert log.exists() and "tick=midday agent=orchestrator" in log.read_text()
+
+
+def test_the_routine_prompt_carries_the_date_and_time_it_was_sent(tick):
+    # The orchestrator tells a late or repeated tick from today's by this stamp.
+    r, calls, _ = tick("start")
+    assert r.returncode == 0, r.stderr
+    assert re.match(r"\[Routine\] start \(\d{4}-\d{2}-\d{2} \w{3} \d{2}:\d{2}\)\. ", calls[0][4]), calls[0][4]
