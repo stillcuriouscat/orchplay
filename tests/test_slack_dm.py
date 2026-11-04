@@ -26,6 +26,9 @@ class FakeSlack:
     def __init__(self):
         self.posts, self.post_params, self.fail_next, self.history, self.history_error = [], [], False, [], None
         self.uploads, self.completed, self.channels, self.opened, self.auth = {}, [], [], [], []
+        # Off: history returns every message (most tests). On: like the documented API, the newest `limit`
+        # messages after `oldest`, newest first.
+        self.history_paged = False
         self.lock = threading.Lock()
         fake = self
 
@@ -75,6 +78,9 @@ class FakeSlack:
                             else:
                                 msgs = [m for m in msgs if lo < float(m["ts"]) < hi]
                             msgs = msgs[:int(params.get("limit", 100))]
+                        elif fake.history_paged:
+                            msgs = sorted((m for m in msgs if float(m["ts"]) > float(params["oldest"])),
+                                          key=lambda m: -float(m["ts"]))[:int(params.get("limit", 100))]
                         out = ({"ok": False, "error": fake.history_error} if fake.history_error
                                else {"ok": True, "messages": msgs})
                     elif method == "chat.getPermalink":
@@ -851,3 +857,16 @@ def test_watch_announces_a_new_message_at_once_and_repeats_only_when_the_reminde
     time.sleep(1.5)
     out = kill(watcher).splitlines()
     assert [l.split(" (")[0] for l in out] == ["SLACK UNREAD 1", "SLACK UNREAD 2"], out
+
+
+@pytest.mark.xfail(strict=True, reason="suspected bug: peek asks conversations.history for limit=50 after the read "
+                                       "position; the API documents newest-first results, so with more than 50 new "
+                                       "messages the cursor jumps to the newest and the older ones are never read")
+def test_more_than_fifty_new_messages_are_all_delivered_over_several_polls(wrapper):
+    fake, _, call = wrapper
+    fake.history_paged = True
+    fake.history = [{"ts": f"2000.{i:06d}", "user": USER, "text": f"m{i}"} for i in range(1, 61)]
+    got = []
+    for _ in range(3):
+        got += texts(call("poll").stdout)
+    assert sorted(got, key=lambda t: int(t[1:])) == [f"m{i}" for i in range(1, 61)]
