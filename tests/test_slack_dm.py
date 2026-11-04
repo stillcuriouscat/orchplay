@@ -309,7 +309,9 @@ def wrapper(slack, tmp_path):
         'cmd="${@: -1}"\n'
         'if [[ -e "$ACK_FAILS" && "$cmd" == *" ack "* ]]; then echo "Connection reset" >&2; exit 255; fi\n'
         'if [[ -e "$SSH_WARNS" ]]; then echo "ControlSocket /x already exists, disabling multiplexing" >&2; fi\n'
-        'exec bash -c "$cmd"\n')
+        # Like the real ssh: without -n it reads its stdin to the end, whether or not the remote command wants it.
+        'if [[ " $* " == *" -n "* ]]; then exec bash -c "$cmd" </dev/null; fi\n'
+        'bash -c "$cmd"; rc=$?; cat >/dev/null; exit $rc\n')
     (bin_dir / "ssh").chmod(0o755)
     # scp SRC HOST:DST copies into the fake host; a relative DST is under its HOME, as with the real scp.
     (bin_dir / "scp").write_text('#!/bin/bash\nsrc="${@: -2:1}"; dst="${@: -1}"; dst="${dst#*:}"\n'
@@ -383,6 +385,20 @@ def test_an_upload_is_logged_without_a_ts(wrapper, slack, tmp_path):
     assert call("upload", str(video), stdin="clip").returncode == 0
     entry = json.loads(log_lines(home)[-1])
     assert entry["kind"] == "sent" and entry["text"].endswith("clip") and "ts" not in entry
+
+
+def test_upload_keeps_the_message_text_when_ssh_reads_stdin(wrapper, tmp_path):
+    # Regression 2026-11-04: an ssh without -n ran before the text was read from the pipe and swallowed it; the message
+    # went out with only its header, and its questions were never seen.
+    fake, _, call = wrapper
+    png = tmp_path / "shot.png"
+    png.write_bytes(b"\x89PNG")
+    text = "{N}.1 which one?\n{N}.2 and this?"
+    for _ in range(3):
+        assert call("upload", str(png), stdin=text).returncode == 0
+    assert len(fake.completed) == 3
+    for done in fake.completed:
+        assert ".1 which one?\n" in done["initial_comment"] and ".2 and this?" in done["initial_comment"]
 
 
 def test_watch_does_not_pass_ssh_warnings_off_as_messages(wrapper, tmp_path):
