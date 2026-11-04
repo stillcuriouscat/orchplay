@@ -752,3 +752,102 @@ def test_a_link_at_the_start_of_the_parent_leaves_room_for_its_words(slack):
     parent = {"ts": "2000.1", "user": USER, "text": f"<{url}|{url}> roll back <{url}>\n\nand fix"}
     fake.history = [broadcast("2000.2", "this has to change on the server, how far are you?", parent)]
     assert json.loads(run(slack, "peek").stdout.splitlines()[0])["reply_to"]["head"] == "[link] roll back [link] and fix"
+
+
+# --- gaps: failures that must not look like success, ordering, quoting, config ---------------------------------------
+
+@pytest.mark.parametrize("host", ["testhost", None], ids=["over-ssh", "local"])
+def test_a_post_slack_refuses_fails_and_prints_no_number(wrapper, host):
+    # An agent that sees exit 0 believes the human got the question and waits for an answer that cannot come.
+    fake, _, call = wrapper
+    fake.fail_next = True
+    r = call("post", stdin="are you there?", host=host)
+    assert r.returncode != 0 and r.stdout == "" and "channel_not_found" in r.stderr
+    assert call("post", stdin="again", host=host).stdout.startswith("#1 ")
+
+
+@pytest.mark.parametrize("host", ["testhost", None], ids=["over-ssh", "local"])
+def test_a_poll_that_cannot_read_slack_fails_instead_of_saying_nothing_came(wrapper, host):
+    fake, _, call = wrapper
+    fake.history = [{"ts": "2000.1", "user": USER, "text": "waiting for you"}]
+    fake.history_error = "ratelimited"
+    r = call("poll", host=host)
+    assert r.returncode != 0 and r.stdout == "" and "ratelimited" in r.stderr
+    fake.history_error = None
+    assert texts(call("poll", host=host).stdout) == ["waiting for you"]
+
+
+def test_a_reply_sent_just_before_a_post_is_still_delivered(slack):
+    # post must not move the read position to its own message: the human's reply from a moment earlier would be
+    # skipped for good.
+    fake, _ = slack
+    fake.history = [{"ts": "1000.5", "user": USER, "text": "1.A"}]
+    assert post(slack, "next question").stdout.startswith("#1 1001.")
+    assert texts(run(slack, "peek").stdout) == ["1.A"]
+
+
+def test_peek_gives_the_humans_messages_oldest_first(slack):
+    # Slack returns history newest first; an agent reading "3.1.A" then "3.1.B" must see the later answer last.
+    fake, _ = slack
+    fake.history = [{"ts": "2000.3", "user": USER, "text": "third"}, {"ts": "2000.1", "user": USER, "text": "first"},
+                    {"ts": "2000.2", "user": USER, "text": "second"}]
+    lines = run(slack, "peek").stdout.splitlines()
+    assert texts("\n".join(lines)) == ["first", "second", "third"]
+    assert json.loads(lines[-1]) == {"cursor": "2000.3"}
+
+
+def test_a_late_ack_never_moves_the_read_position_back(slack):
+    fake, _ = slack
+    fake.history = [{"ts": "2000.1", "user": USER, "text": "one"}, {"ts": "2000.2", "user": USER, "text": "two"}]
+    assert run(slack, "ack", "2000.2").returncode == 0
+    assert run(slack, "ack", "2000.1").returncode == 0  # e.g. a slow poll that peeked before the other one acked
+    assert run(slack, "peek").stdout == ""
+
+
+def test_odd_directory_names_and_text_reach_slack_intact_over_ssh(wrapper, slack, tmp_path):
+    # The wrapper joins its arguments into one remote shell command; a quoting mistake there garbles the poller
+    # identity ("<--as> · <dir>"), so poll and watch stop sharing a lease, or runs part of it as a command on the host.
+    fake, _, call = wrapper
+    _, home = slack
+    odd = tmp_path / "it's $HOME `x` $(touch pwned) dir"
+    odd.mkdir()
+    text = "line one\n\"quoted\" 'single' $(touch pwned2) `touch pwned3` ✓ ü"
+
+    def wrapped(*args):
+        return subprocess.run(["bash", str(WRAPPER), "--channel", "C123", "--as", "Night $hift", *args], input=text,
+                              capture_output=True, text=True, env=call.env, cwd=odd, timeout=60)
+    r = wrapped("post")
+    assert r.returncode == 0, r.stderr
+    assert fake.posts == [f"<@{USER}> #1 [Night $hift · {odd.name}] {text}"]
+    assert wrapped("poll").returncode == 0
+    assert json.loads((state_dir(home) / "state-C123.json").read_text())["poller"] == f"Night $hift · {odd.name}"
+    assert not list(tmp_path.rglob("pwned*"))
+
+
+def test_slack_dm_config_names_another_config_file_for_wrapper_and_helper(wrapper, slack, tmp_path):
+    fake, _, call = wrapper
+    alt = tmp_path / "alt.conf"
+    alt.write_text("SLACK_DM_USER=UALT1\nSLACK_DM_AS=Alt Agent\nSLACK_DM_CHANNEL=C555\n")
+    r = call("post", stdin="hi", host=None, opts=(), SLACK_DM_CONFIG=str(alt))
+    assert r.returncode == 0, r.stderr
+    assert fake.posts == [f"<@UALT1> #1 [Alt Agent · {tmp_path.name}] hi"]
+    assert fake.post_params[-1]["channel"] == "C555"
+
+
+def test_uploading_a_missing_file_fails_without_using_a_number(wrapper, tmp_path):
+    fake, _, call = wrapper
+    r = call("upload", str(tmp_path / "no-such.mp4"), stdin="demo")
+    assert r.returncode == 2 and "no such file" in r.stderr
+    assert fake.completed == [] and fake.uploads == {} and ssh_calls(tmp_path) == []
+    assert call("post", stdin="next").stdout.startswith("#1 ")
+
+
+def test_watch_announces_a_new_message_at_once_and_repeats_only_when_the_reminder_is_due(wrapper):
+    fake, _, call = wrapper
+    fake.history = [{"ts": "2000.1", "user": USER, "text": "first"}]
+    watcher = start(call, watch_cmd("--interval 0.2", "--remind 3600"))
+    time.sleep(1.5)
+    fake.history = fake.history + [{"ts": "2000.2", "user": USER, "text": "second"}]
+    time.sleep(1.5)
+    out = kill(watcher).splitlines()
+    assert [l.split(" (")[0] for l in out] == ["SLACK UNREAD 1", "SLACK UNREAD 2"], out
