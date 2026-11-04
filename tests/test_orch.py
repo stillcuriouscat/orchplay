@@ -705,3 +705,12 @@ def test_collect_fails_when_the_slack_post_fails(env):
 def test_ctx_fails_when_the_screen_shows_no_context_usage(env):
     r = run(env, {"agent read": "❯\n  some other status line\n"}, "ctx", "blog")
     assert r.returncode != 0 and r.stdout == "" and "no context usage on blog's screen" in r.stderr
+
+
+@pytest.mark.xfail(strict=True, reason="bug: on --machine the project path is not normalized, so '..' after a "
+                                       "trusted directory passes the ORCH_TRUSTED_DIRS check")
+def test_trust_on_a_machine_is_not_fooled_by_dot_dot(env):
+    r = run(env, trust_responses(env), "--machine", "cloud", "dispatch", "--project",
+            "/home/someone/code/../../../srv/other", "--name", "fixer", "--prompt", "x")
+    assert r.returncode != 0 and "by hand" in r.stderr
+    assert "agent send-keys" not in herdr_verbs(env)
