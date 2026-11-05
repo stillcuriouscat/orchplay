@@ -965,8 +965,6 @@ def test_two_agents_uploading_files_of_the_same_name_at_once_both_succeed(wrappe
     assert sorted(c["channel_id"] for c in fake.completed) == ["C1", "C2"]
 
 
-@pytest.mark.xfail(strict=True, reason="bug: when the upload to Slack fails, the copy in the upload directory is never "
-                                       "deleted; every retry leaves one more copy (of a video, say) on the host")
 def test_a_failed_upload_leaves_no_copy_behind(wrapper, slack, tmp_path):
     _, _, call = wrapper
     _, home = slack

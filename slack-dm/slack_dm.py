@@ -7,6 +7,7 @@ file is the only copy and nothing has to be installed on that host. Usage:
     python3 - <channel> <who> upload-dir < slack_dm.py             # print the upload directory, creating it
     python3 - <channel> <who> upload <name> <base64 text> < slack_dm.py
                                      # share <upload directory>/<name> with the text as its message, then delete it
+                                     # (also when the upload fails)
     python3 - <channel> <who> peek < slack_dm.py                   # the human's new messages as JSON lines, then
                                                                    # {"cursor": ts}; nothing is marked read yet
     python3 - <channel> <who> ack <ts> < slack_dm.py               # mark everything up to ts read
@@ -125,7 +126,7 @@ def api(method, **params):
 
 
 def upload(ch, name, comment):
-    """Share UPLOADS/name in ch with comment as its message, then delete it. Only the upload directory is touched."""
+    """Share UPLOADS/name in ch with comment as its message (main() deletes it). Only the upload directory is read."""
     name = os.path.basename(name)
     path = os.path.join(UPLOADS, name)
     try:
@@ -138,7 +139,6 @@ def upload(ch, name, comment):
     http("file upload", req, 300)
     api("files.completeUploadExternal", files=json.dumps([{"id": slot["file_id"], "title": name}]),
         channel_id=ch, initial_comment=comment)
-    os.remove(path)
     return {"ts": slot["file_id"]}
 
 
@@ -209,8 +209,22 @@ def reply_to(m):
 
 
 def main():
-    os.makedirs(DIR, exist_ok=True)
     name, who, cmd = sys.argv[1:4]
+    if cmd != "upload":
+        return command(name, who, cmd)
+    # The wrapper's copy in the upload directory is this run's to delete, whether the upload worked or not: on any
+    # failure (no token, unknown channel, a Slack error) it would otherwise stay there for good, one more per retry.
+    try:
+        return command(name, who, cmd)
+    finally:
+        try:
+            os.remove(os.path.join(UPLOADS, os.path.basename(sys.argv[4])))
+        except (FileNotFoundError, IndexError):
+            pass
+
+
+def command(name, who, cmd):
+    os.makedirs(DIR, exist_ok=True)
     if cmd == "channels":
         for c in member_channels():
             print(json.dumps({"id": c["id"], "name": c["name"], "private": c.get("is_private", False)}))
