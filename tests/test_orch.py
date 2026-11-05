@@ -814,8 +814,6 @@ def test_dispatch_reports_why_the_agent_did_not_start(env):
     assert r.returncode != 0 and "claude: command not found" in r.stderr, r.stderr
 
 
-@pytest.mark.xfail(strict=True, reason="bug: on --machine the project path is not normalized, so a trailing '/' "
-                                       "misses the project's workspace and dispatch opens a second one")
 def test_dispatch_on_a_machine_finds_the_workspace_despite_a_trailing_slash(env):
     project = "/home/someone/code/proj"
     ws = {"workspaces": [{"workspace_id": "w5", "label": "proj", "worktree": {"checkout_path": project}}]}

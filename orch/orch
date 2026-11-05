@@ -214,11 +214,19 @@ def wait_settled(name, timeout_s):
     print(f"warning: {name} still busy after {timeout_s} s", file=sys.stderr)
 
 
+def normalize_remote_path(path):
+    """Spell an absolute path on another machine the way herdr reports it: no trailing, doubled or '.' parts.
+    '..' stays: whether it undoes a symlink is known only on that machine."""
+    return "/" + "/".join(part for part in path.split("/") if part not in ("", "."))
+
+
 def cmd_dispatch(a):
     # A remote project path cannot be resolved here; it must already be absolute on that machine.
     project = a.project if MACHINE else str(Path(a.project).expanduser().resolve())
     if not project.startswith("/"):
         sys.exit("--project must be an absolute path on the target machine")
+    if MACHINE:
+        project = normalize_remote_path(project)
     prompt = Path(a.prompt_file).read_text() if a.prompt_file else a.prompt
     if not prompt:
         sys.exit("give the task with --prompt or --prompt-file")
