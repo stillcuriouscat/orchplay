@@ -25,6 +25,7 @@ named here are read on that machine.
 | `the bot is not in #<name>; ...` | `--channel '#name'` names a channel the bot is not a member of. `slack-dm channels` lists the ones it is in. |
 | `<name> is polling this channel; use another channel (...)` | Another `--as` identity polled this channel in the last 120 seconds. Give each agent its own channel. If that agent is gone, wait two minutes. |
 | `no such file: <path>` (exit code 2) | `upload` got a path that does not exist. |
+| `unexpected argument after <command>: <arg> (...)` (exit code 2) | Options such as `--channel` and `--as` go before the command: `slack-dm --channel C post`, not `slack-dm post --channel C`. |
 | `no message <ts> in <channel>` | `get` found no top-level message with that ts in that channel. |
 | `SLACK POLL FAILING x<n>: <error>` (from `watch`) | The 3rd failed poll in a row, then every 20th. The watch keeps trying; the error says why. |
 
@@ -38,6 +39,8 @@ message sent or received.
 
 | Message | Cause and fix |
 |---|---|
+| `herdr not found on PATH: ...` | Herdr is not installed, or not in `PATH`. Install it from <https://herdr.dev>. |
+| `<file>: No such file or directory` | A file orch reads is missing, e.g. the one given to `dispatch --prompt-file`. |
 | `herdr <verb> failed: <herdr's message>` | Herdr refused the call. Run `herdr` by hand; is the Herdr server running, and with `--machine`, is that machine reachable? |
 | `give the task with --prompt or --prompt-file` | `dispatch` needs a task. |
 | `--project must be an absolute path on the target machine` | With `--machine`, `--project` is a path on that machine and is not resolved locally. |

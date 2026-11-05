@@ -12,10 +12,12 @@ each call only gives what changes (project, name, task).
 O=~/.claude/skills/orch/orch
 $O status [--json]                    # every agent: state, pane, name, kind, workspace, title; blocked first
 $O dispatch --project ~/code/X --name x-fix --prompt "task"      # or --prompt-file F
+    # more dispatch options: --kind claude|codex|omp, --model M, --effort low|medium|high|xhigh|max,
+    # --agent-arg=<flag> (repeatable), --no-footer, --load-handover
 $O prompt x-fix "follow-up"           # another task for a running agent
 $O collect x-fix [y-fix ...] [--slack] [--timeout SEC] [--lines N]
 $O ctx x-fix                          # the agent's context usage (a percentage)
-$O retire x-fix                       # /handoff -> check the new HANDOVER file -> close the agent's pane
+$O retire x-fix [--timeout SEC]       # /handoff -> check the new HANDOVER file -> close the agent's pane
 $O --machine LABEL <any of the above> # the same for agents on a machine saved in Herdr (`herdr machine list`)
 ```
 

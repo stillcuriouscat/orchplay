@@ -1,6 +1,6 @@
 # Orchestrator guide
 
-<!-- Template. Copy it to the orchestrator's working directory as CLAUDE.md (for example ~/orchestrator/CLAUDE.md),
+<!-- Template. Copy it to the orchestrator's working directory as CLAUDE.md (for example ~/code/orchestrator/CLAUDE.md),
      start Claude Code there in Herdr as the agent `orchestrator`, and replace every <placeholder>.
      Delete the sections you do not need. -->
 

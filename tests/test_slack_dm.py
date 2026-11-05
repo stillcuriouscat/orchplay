@@ -1106,3 +1106,15 @@ def test_upload_whose_copy_to_the_host_breaks_sends_nothing(wrapper, slack, tmp_
     assert r.returncode != 0 and "Connection reset" in r.stderr
     assert fake.completed == [] and fake.uploads == {}
     assert call("post", stdin="next").stdout.startswith("#1 ")  # no number was used up by the failed upload
+
+
+@pytest.mark.parametrize("args", [("post", "--channel", "C999"), ("poll", "--as", "Codex"), ("channels", "extra"),
+                                  ("upload", "FILE", "--channel", "C999")])
+def test_an_option_after_the_command_is_refused_not_ignored(wrapper, tmp_path, args):
+    # `post --channel C999` used to post to the default channel: the option after the command was dropped unread.
+    fake, _, call = wrapper
+    (tmp_path / "FILE").write_bytes(b"x")
+    r = call(*args, stdin="hello", host=None)
+    assert r.returncode == 2, r.stdout
+    assert "go before the command" in r.stderr
+    assert fake.posts == [] and fake.completed == [] and fake.history == []

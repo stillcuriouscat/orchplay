@@ -1017,3 +1017,28 @@ def test_an_empty_trusted_dirs_setting_still_trusts_the_default(env):
             extra={"ORCH_TRUSTED_DIRS": ""})
     assert r.returncode == 0, r.stderr
     assert "agent send-keys" in herdr_verbs(env)
+
+
+# --- setup problems a new user meets first ------------------------------------------------------------------------
+
+def test_without_herdr_on_path_orch_says_so_without_a_traceback(env):
+    # The README's first orch step is `orch status`; with no herdr installed it ended in a Python traceback.
+    (env["fake"] / "bin/herdr").unlink()
+    r = run(env, {}, "status", extra={"PATH": f'{env["fake"] / "bin"}:/usr/bin:/bin'})
+    assert r.returncode == 1
+    assert "herdr not found on PATH" in r.stderr and "Traceback" not in r.stderr
+
+
+def test_dispatch_with_a_missing_prompt_file_names_the_file(env):
+    r = run(env, {}, "dispatch", "--project", str(env["home"] / "code/proj"), "--name", "fixer",
+            "--prompt-file", str(env["tmp"] / "no-task.md"))
+    assert r.returncode == 1
+    assert "no-task.md: No such file or directory" in r.stderr and "Traceback" not in r.stderr
+    assert calls(env) == []
+
+
+def test_help_describes_every_command(env):
+    r = run(env, {}, "--help")
+    assert r.returncode == 0
+    for cmd in ("status", "dispatch", "prompt", "collect", "ctx", "retire"):
+        assert any(line.split()[:1] == [cmd] and len(line.split()) > 1 for line in r.stdout.splitlines()), cmd

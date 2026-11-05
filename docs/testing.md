@@ -58,6 +58,7 @@ fix it guards (a random part in the upload copy's name) it fails most runs, not 
 | `tests/test_slack_dm.py` | `slack_dm.py` on stdin; the `slack-dm` wrapper | A local HTTP server that acts as the Slack Web API (`SLACK_DM_API` points at it); `ssh` that runs the remote command in a local `bash -c` (or `sh -c`, for a host whose login shell is not bash); `scp` that copies locally, or through a shell like scp's original protocol (the wrapper no longer calls it) |
 | `tests/test_orch.py` | `orch/orch` | A recorder installed as `herdr`, `ssh` and `slack-dm` on `PATH`; it logs each call to `calls.jsonl` and answers from `responses.json`. For two orch runs at once, a herdr that keeps state instead (`STATEFUL_HERDR`) |
 | `tests/test_orch_tick.py` | `orchestrator/bin/orch-tick` under `bash` | `herdr` and `notify-send` recorders in `~/.local/bin`, with `PATH=/usr/bin:/bin` as under cron |
+| `tests/test_docs.py` | the docs themselves, against `orch --help`, `slack-dm --help` and runs of the README's own code blocks | The fake Slack and the fake herdr from the two files above |
 
 Every test gets its own `HOME` under pytest's `tmp_path`, so config files, state, logs and handoff files never
 touch your real ones. The orch tests also strip any `ORCH_*` and `XDG_*` variables from the environment they
@@ -95,6 +96,17 @@ the newest `limit` messages after `oldest`, newest first, with `has_more` and `r
 `users.conversations` returns every channel in `channels` at once; set
 `channels_page_size = N` to get N per page with a `next_cursor`, and read the cursors the script sent in
 `channel_cursors`.
+
+### The docs tests (`tests/test_docs.py`)
+
+They keep the docs true. Every `orch` and `slack-dm` command and flag named in the docs must exist in the CLI's
+`--help`, and every flag in `--help` must be in the README or the tool's `SKILL.md`. Relative links must point to a
+file and heading that exist. `crontab.example` must match the routines table in `CLAUDE.template.md`. The README's
+Install, "Store the token" and "Try it" blocks, and the command that starts the orchestrator, run as written
+(only `git clone` is replaced by a link to the checkout) and must print what the README's comments say.
+
+When one fails after you change a CLI, change the docs in the same commit. A flag the docs name that belongs to
+another program (docker, ssh, herdr) goes into `OTHER_PROGRAMS_FLAGS`.
 
 ## Writing a new test
 
