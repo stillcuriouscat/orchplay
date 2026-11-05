@@ -84,10 +84,14 @@ def herdr_cmd(*args):
 SCREEN_VERBS = {("agent", "read"), ("pane", "read")}
 
 
+class HerdrError(Exception):
+    """A herdr call failed; main() prints the message and exits 1, a command that can go on catches it."""
+
+
 def herdr(*args, check=True):
     r = subprocess.run(herdr_cmd(*args), capture_output=True, text=True)
     if check and r.returncode != 0:
-        sys.exit(f"herdr {' '.join(args[:2])} failed: {(r.stderr or r.stdout).strip()}")
+        raise HerdrError(f"herdr {' '.join(args[:2])} failed: {(r.stderr or r.stdout).strip()}")
     out = r.stdout.strip()
     if tuple(args[:2]) in SCREEN_VERBS:
         # A screen can start with '{' (an agent that printed JSON); it is still text.
@@ -302,13 +306,25 @@ def collect_one(name, timeout_s, lines):
 
 
 def cmd_collect(a):
+    def collect(name):
+        # One agent herdr cannot answer for (a typo, a closed pane) must not throw away the others' summaries.
+        try:
+            return collect_one(name, a.timeout, a.lines)
+        except HerdrError as e:
+            print(f"{name}: {e}", file=sys.stderr, flush=True)
+            return None
+
     with ThreadPoolExecutor(max_workers=len(a.names)) as ex:
-        results = list(ex.map(lambda n: collect_one(n, a.timeout, a.lines), a.names))
+        results = list(ex.map(collect, a.names))
+    collected = [r for r in results if r]
     unposted = 0
-    for name, status, summary in results:
+    for name, status, summary in collected:
         print(f"=== {name} · {status}\n{summary}\n", flush=True)
         if a.slack and not post_summary(name, status, summary):
             unposted += 1
+    if len(collected) < len(results):
+        sys.exit(f"{len(results) - len(collected)} of {len(results)} agents not collected"
+                 + (f", {unposted} summaries not posted to {SLACK_CHANNEL}" if unposted else ""))
     if unposted:
         # Every summary is printed above; only the Slack copy is missing.
         sys.exit(f"{unposted} of {len(results)} summaries not posted to {SLACK_CHANNEL}")
@@ -421,7 +437,10 @@ def main():
     a = p.parse_args()
     global MACHINE
     MACHINE = a.machine
-    a.fn(a)
+    try:
+        a.fn(a)
+    except HerdrError as e:
+        sys.exit(str(e))
 
 
 if __name__ == "__main__":

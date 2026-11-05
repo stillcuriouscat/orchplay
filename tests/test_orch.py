@@ -772,8 +772,6 @@ def test_collect_slack_failure_still_prints_every_summary(env):
     assert heads == ["=== alpha · done", "=== beta · done"], r.stdout
 
 
-@pytest.mark.xfail(strict=True, reason="bug: one unknown agent name makes collect exit with nothing printed; the "
-                                       "summaries of the other agents, already waited for, are thrown away")
 def test_collect_with_one_unknown_agent_still_prints_the_others(env):
     # herdr knows no agent "typo"; every other call goes to the recorder (moved, under its own name).
     (env["fake"] / "recorder").mkdir()
