@@ -79,8 +79,6 @@ def test_the_routine_prompt_carries_the_date_and_time_it_was_sent(tick):
     assert re.match(r"\[Routine\] start \(\d{4}-\d{2}-\d{2} \w{3} \d{2}:\d{2}\)\. ", calls[0][4]), calls[0][4]
 
 
-@pytest.mark.xfail(strict=True, reason="bug: orch-tick exits 0 when herdr could not deliver the routine (the exit "
-                                       "code is notify-send's), so cron and any wrapper see a failed tick as a success")
 def test_failed_delivery_exits_nonzero(tick):
     r, _, log = tick("midday", HERDR_RC="1")
     assert "FAILED" in log

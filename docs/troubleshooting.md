@@ -60,5 +60,5 @@ Where to look: `~/.local/state/orchestrator/dispatch.jsonl` has one JSON line pe
 
 `orch-tick` prints nothing; it writes to `~/.local/state/orchestrator/tick.log` (or `$ORCH_STATE_DIR/tick.log`),
 one `tick=` line per run and then `delivered` or `FAILED` with herdr's output. A failed delivery also shows a
-desktop notification. Under cron, `PATH` is short: `orch-tick` adds `~/.local/bin` and `/usr/local/bin`, so install
+desktop notification and ends with exit status 1 (cron mails that run if `MAILTO` is set); a delivered one exits 0. Under cron, `PATH` is short: `orch-tick` adds `~/.local/bin` and `/usr/local/bin`, so install
 `herdr` in one of those or set `PATH` in the crontab.
