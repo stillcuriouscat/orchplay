@@ -203,7 +203,8 @@ The default paths follow `XDG_CONFIG_HOME` and `XDG_STATE_HOME` when those are s
 ### orch settings
 
 Environment variables or `NAME=value` lines in `~/.config/orch/config` (another file: `ORCH_CONFIG`); the
-environment wins.
+environment wins. An empty value counts as unset: `ORCH_TRUSTED_DIRS=` (or `ORCH_TRUSTED_DIRS=""`) still trusts
+`~/code`. To trust no directory, name one that holds no projects, e.g. `ORCH_TRUSTED_DIRS=/nonexistent`.
 
 | Setting | Default | Meaning |
 |---|---|---|
@@ -212,7 +213,7 @@ environment wins.
 | `ORCH_FOOTER_FILE` | `orch/prompts/footer.txt` | Rules appended to every dispatched task. |
 | `ORCH_SLACK_DM` | `slack-dm/slack-dm` next to `orch/` | The slack-dm script for `collect --slack`. |
 | `ORCH_SLACK_CHANNEL` | `#orchestrator` | Where `collect --slack` posts. |
-| `ORCH_STATE_DIR` | `~/.local/state/orchestrator` | `dispatch.jsonl` (and the `orch-tick` log). |
+| `ORCH_STATE_DIR` | `~/.local/state/orchestrator` | `dispatch.jsonl`, the `orch-tick` log, and `locks/`, through which orch runs on this computer take turns (two dispatches to one new project, two collects resuming one agent). |
 
 `orch-tick` reads only its environment, so set its variables in the crontab: `ORCH_AGENT` (the orchestrator's agent
 name or pane id, default `orchestrator`) and `ORCH_STATE_DIR`.
@@ -248,7 +249,7 @@ When a command fails, [docs/troubleshooting.md](docs/troubleshooting.md) explain
 ## How slack-dm works
 
 - `slack-dm` (bash) parses options and runs `slack_dm.py` (Python), here or over ssh with the script on stdin.
-- Each channel has a state file in the state directory (`state.json` for the DM, `state-<channel ID>.json` for a
+- Each channel has a state file in the state directory (`state.json` for the DM, also when named by its ID; `state-<channel ID>.json` for a
   channel): the message counter, the timestamp read up to, and the current poller with its lease. `dm.log` records
   every message sent and received, one JSON line each: `kind` (`sent` or `received`), `channel`, `text`, and `ts`,
   the Slack message ts (posts and received messages only; an upload's line has none). With your workspace's URL,
