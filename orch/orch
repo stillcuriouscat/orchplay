@@ -322,9 +322,11 @@ def newest_handover(project, since):
     if not MACHINE:
         files = [p for p in Path(project, "handoffs").glob("HANDOVER_*.md") if p.stat().st_mtime >= since]
         return str(max(files, key=lambda p: p.stat().st_mtime)) if files else None
-    target = next(m["target"] for m in json.loads(subprocess.run(
+    target = next((m["target"] for m in json.loads(subprocess.run(
         ["herdr", "machine", "list", "--json"], capture_output=True, text=True, check=True).stdout)
-        if m["label"] == MACHINE or m["id"] == MACHINE)
+        if m["label"] == MACHINE or m["id"] == MACHINE), None)
+    if target is None:
+        sys.exit(f"no saved Herdr machine {MACHINE!r}; `herdr machine list` shows the saved ones")
     out = subprocess.run(["ssh", target, f"find {project}/handoffs -name 'HANDOVER_*.md' -newermt @{int(since)} "
                           "-printf '%T@ %p\\n' 2>/dev/null | sort -n | tail -1 | cut -d' ' -f2-"],
                          capture_output=True, text=True, timeout=60).stdout.strip()
