@@ -3,6 +3,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import textwrap
 import time
 from pathlib import Path
@@ -1024,7 +1025,10 @@ def test_an_empty_trusted_dirs_setting_still_trusts_the_default(env):
 def test_without_herdr_on_path_orch_says_so_without_a_traceback(env):
     # The README's first orch step is `orch status`; with no herdr installed it ended in a Python traceback.
     (env["fake"] / "bin/herdr").unlink()
-    r = run(env, {}, "status", extra={"PATH": f'{env["fake"] / "bin"}:/usr/bin:/bin'})
+    pybin = env["tmp"] / "pybin"  # python3 is found whichever directory it lives in (/usr/local/bin in the Docker image)
+    pybin.mkdir()
+    (pybin / "python3").symlink_to(sys.executable)
+    r = run(env, {}, "status", extra={"PATH": f'{env["fake"] / "bin"}:{pybin}:/usr/bin:/bin'})
     assert r.returncode == 1
     assert "herdr not found on PATH" in r.stderr and "Traceback" not in r.stderr
 
