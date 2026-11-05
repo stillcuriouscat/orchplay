@@ -26,8 +26,8 @@ class FakeSlack:
     def __init__(self):
         self.posts, self.post_params, self.fail_next, self.history, self.history_error = [], [], False, [], None
         self.uploads, self.completed, self.channels, self.opened, self.auth = {}, [], [], [], []
-        # Off: history returns every message (most tests). On: like the documented API, the newest `limit`
-        # messages after `oldest`, newest first.
+        # Off: history returns every message (most tests). On: like the documented API, pages of the newest
+        # `limit` messages after `oldest`, newest first, with has_more and response_metadata.next_cursor.
         self.history_paged = False
         self.lock = threading.Lock()
         fake = self
@@ -78,11 +78,17 @@ class FakeSlack:
                             else:
                                 msgs = [m for m in msgs if lo < float(m["ts"]) < hi]
                             msgs = msgs[:int(params.get("limit", 100))]
-                        elif fake.history_paged:
-                            msgs = sorted((m for m in msgs if float(m["ts"]) > float(params["oldest"])),
-                                          key=lambda m: -float(m["ts"]))[:int(params.get("limit", 100))]
+                        extra = {}
+                        if fake.history_paged:  # pages of `limit`, followed with the cursor of the page before
+                            newest_first = sorted((m for m in msgs if float(m["ts"]) > float(params["oldest"])),
+                                                  key=lambda m: -float(m["ts"]))
+                            start = int(params["cursor"]) if params.get("cursor") else 0
+                            end = start + int(params.get("limit", 100))
+                            msgs = newest_first[start:end]
+                            more = end < len(newest_first)
+                            extra = {"has_more": more, "response_metadata": {"next_cursor": str(end) if more else ""}}
                         out = ({"ok": False, "error": fake.history_error} if fake.history_error
-                               else {"ok": True, "messages": msgs})
+                               else {"ok": True, "messages": msgs, **extra})
                     elif method == "chat.getPermalink":
                         out = {"ok": True, "permalink": f"https://example.slack.com/archives/{params['channel']}/p"
                                                         f"{params['message_ts'].replace('.', '')}"}
@@ -875,9 +881,6 @@ def test_watch_announces_a_new_message_at_once_and_repeats_only_when_the_reminde
     assert [l.split(" (")[0] for l in out] == ["SLACK UNREAD 1", "SLACK UNREAD 2"], out
 
 
-@pytest.mark.xfail(strict=True, reason="suspected bug: peek asks conversations.history for limit=50 after the read "
-                                       "position; the API documents newest-first results, so with more than 50 new "
-                                       "messages the cursor jumps to the newest and the older ones are never read")
 def test_more_than_fifty_new_messages_are_all_delivered_over_several_polls(wrapper):
     fake, _, call = wrapper
     fake.history_paged = True
@@ -886,3 +889,22 @@ def test_more_than_fifty_new_messages_are_all_delivered_over_several_polls(wrapp
     for _ in range(3):
         got += texts(call("poll").stdout)
     assert sorted(got, key=lambda t: int(t[1:])) == [f"m{i}" for i in range(1, 61)]
+
+
+def test_several_pages_of_new_messages_arrive_in_one_poll_oldest_first(wrapper):
+    # More than one page of 200: peek has to follow the cursor to the oldest message, not stop at the newest page.
+    fake, _, call = wrapper
+    fake.history_paged = True
+    fake.history = [{"ts": f"2000.{i:06d}", "user": USER, "text": f"m{i}"} for i in range(1, 451)]
+    assert texts(call("poll").stdout) == [f"m{i}" for i in range(1, 451)]
+    assert call("poll").stdout.strip() == ""
+
+
+def test_peek_after_a_partly_read_backlog_returns_only_the_rest(wrapper):
+    # The read position moves to the newest message that was handed out; a later peek starts after it.
+    fake, _, call = wrapper
+    fake.history_paged = True
+    fake.history = [{"ts": f"2000.{i:06d}", "user": USER, "text": f"m{i}"} for i in range(1, 251)]
+    assert len(texts(call("poll").stdout)) == 250
+    fake.history = fake.history + [{"ts": f"2000.{i:06d}", "user": USER, "text": f"m{i}"} for i in range(251, 256)]
+    assert texts(call("poll").stdout) == [f"m{i}" for i in range(251, 256)]

@@ -16,6 +16,7 @@ import argparse
 import datetime
 import json
 import os
+import posixpath
 import re
 import subprocess
 import sys
@@ -207,6 +208,8 @@ def cmd_dispatch(a):
     project = a.project if MACHINE else str(Path(a.project).expanduser().resolve())
     if not project.startswith("/"):
         sys.exit("--project must be an absolute path on the target machine")
+    # Resolve "." and ".." in words, as the local branch does, so the trust check and the herdr calls see one path.
+    project = posixpath.normpath(project)
     prompt = Path(a.prompt_file).read_text() if a.prompt_file else a.prompt
     if not prompt:
         sys.exit("give the task with --prompt or --prompt-file")

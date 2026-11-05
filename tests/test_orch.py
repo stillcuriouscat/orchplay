@@ -707,10 +707,36 @@ def test_ctx_fails_when_the_screen_shows_no_context_usage(env):
     assert r.returncode != 0 and r.stdout == "" and "no context usage on blog's screen" in r.stderr
 
 
-@pytest.mark.xfail(strict=True, reason="bug: on --machine the project path is not normalized, so '..' after a "
-                                       "trusted directory passes the ORCH_TRUSTED_DIRS check")
 def test_trust_on_a_machine_is_not_fooled_by_dot_dot(env):
     r = run(env, trust_responses(env), "--machine", "cloud", "dispatch", "--project",
             "/home/someone/code/../../../srv/other", "--name", "fixer", "--prompt", "x")
+    assert r.returncode != 0 and "by hand" in r.stderr
+    assert "agent send-keys" not in herdr_verbs(env)
+
+
+@pytest.mark.parametrize("project,accepted,cwd", [
+    ("/home/someone/code/proj/../../../srv/other", False, "/home/srv/other"),
+    ("/home/someone/code/proj/../../other", False, "/home/someone/other"),
+    ("/home/someone/code/..", False, "/home/someone"),
+    ("/home/someone/code/.", False, "/home/someone/code"),
+    ("/home/someone/code/proj/..", False, "/home/someone/code"),
+    ("/home/someone/code/./proj/", True, "/home/someone/code/proj"),
+    ("/home/someone/code//proj", True, "/home/someone/code/proj"),
+    ("/home/someone/x/../code/proj", True, "/home/someone/code/proj"),
+    ("/srv/../home/someone/code/proj", True, "/home/someone/code/proj"),
+])
+def test_trust_on_a_machine_judges_the_path_after_dot_segments_are_resolved(env, project, accepted, cwd):
+    r = run(env, trust_responses(env), "--machine", "cloud", "dispatch", "--project", project, "--name", "fixer",
+            "--prompt", "x")
+    assert (r.returncode == 0) == accepted, r.stderr
+    assert (["agent", "send-keys"] in [c["args"][2:4] for c in calls(env)]) == accepted  # args start with --machine
+    creates = [c["args"] for c in calls(env) if c["args"][2:4] in (["tab", "create"], ["workspace", "create"])]
+    assert creates and all(a[a.index("--cwd") + 1] == cwd for a in creates), creates
+
+
+def test_trust_on_this_machine_is_not_fooled_by_dot_dot(env):
+    project = str(env["home"] / "code/proj/../../elsewhere")
+    (env["home"] / "elsewhere").mkdir(exist_ok=True)
+    r = run(env, trust_responses(env), "dispatch", "--project", project, "--name", "fixer", "--prompt", "x")
     assert r.returncode != 0 and "by hand" in r.stderr
     assert "agent send-keys" not in herdr_verbs(env)

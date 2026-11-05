@@ -138,6 +138,17 @@ def member_channels():
             return out
 
 
+def history_since(ch, oldest):
+    """Every message after `oldest`, oldest first. The API returns one page at a time, newest first."""
+    msgs, cursor = [], ""
+    while True:
+        d = api("conversations.history", channel=ch, oldest=oldest, limit=200, cursor=cursor)
+        msgs += d.get("messages", [])
+        cursor = d.get("response_metadata", {}).get("next_cursor", "") if d.get("has_more") else ""
+        if not cursor:
+            return sorted(msgs, key=lambda m: float(m["ts"]))
+
+
 def resolve(name):
     """'dm' -> (None, state.json); '#name' or an ID -> (ID, state-<ID>.json). The DM keeps state.json."""
     if name == "dm":
@@ -246,9 +257,8 @@ def main():
             # So an unread message comes back on every peek (a watch peeks every 30 s and leaves the human's messages
             # to poll); seen_ts, the newest message peeked so far, keeps it to one line in the log.
             seen = max(s.get("seen_ts", "0"), oldest, key=float)
-            msgs = api("conversations.history", channel=ch, oldest=oldest, limit=50).get("messages", [])
             cursor = oldest
-            for m in sorted(msgs, key=lambda m: float(m["ts"])):
+            for m in history_since(ch, oldest):
                 if float(m["ts"]) <= float(oldest):
                     continue
                 cursor = max(cursor, m["ts"], key=float)

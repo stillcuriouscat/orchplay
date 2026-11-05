@@ -35,7 +35,7 @@ A full run takes about two minutes. The slowest parts are
 tests, which run real background watchers for a few seconds each, and the orch tests, which poll the fake herdr
 the way orch polls the real one.
 
-Expected result: everything passes, with one skipped test and the `xfail`s listed below:
+Expected result: everything passes, with one skipped test. No `xfail` is open at the moment; this is what one means:
 
 - `skipped`: the Claude Code `grep` replay of the lost-replies case runs only when `SLACK_DM_TEST_CLAUDE_BIN`
   names a claude binary; with `make test`, that binary must also be mounted into the container.
@@ -73,8 +73,8 @@ A verb with no entry answers `{"result": {}}`. The keys `ssh` and `slack-dm` wor
 `FakeSlack` records what the scripts send (`posts`, `post_params`, `uploads`, `completed`, `opened`, `auth`) and
 serves what a test sets: `history` (the messages `conversations.history` returns), `channels`, `fail_next` (the
 next `chat.postMessage` fails with `channel_not_found`) and `history_error`. By default `history` returns every
-message, whatever `oldest` and `limit` say. Set `history_paged = True` to get what the Slack docs describe: the
-newest `limit` messages after `oldest`, newest first.
+message, whatever `oldest` and `limit` say. Set `history_paged = True` to get what the Slack docs describe: pages of
+the newest `limit` messages after `oldest`, newest first, with `has_more` and `response_metadata.next_cursor`.
 
 ## Writing a new test
 
