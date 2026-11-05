@@ -714,3 +714,105 @@ def test_trust_on_a_machine_is_not_fooled_by_dot_dot(env):
             "/home/someone/code/../../../srv/other", "--name", "fixer", "--prompt", "x")
     assert r.returncode != 0 and "by hand" in r.stderr
     assert "agent send-keys" not in herdr_verbs(env)
+
+
+# --- bug hunt: each xfail below is a reproduced bug; the test states the correct behaviour ---------------------------
+
+@pytest.mark.xfail(strict=True, reason="bug: herdr() parses any output that starts with '{' as JSON, so collect "
+                                       "crashes with a JSONDecodeError when the agent's screen starts with a JSON line")
+def test_collect_reads_a_screen_whose_first_line_is_json(env):
+    # An agent that printed JSON (a slack-dm poll, an API answer) has it at the top of its screen.
+    screen = '{"ts": "2000.1", "text": "1.A"}\n❯ task\n● Answered 1.A.\n✻ Baked for 1m · done\n❯\n'
+    resp = {"agent wait": {}, "agent get": agent_state("done", 9), "agent read": screen}
+    r = run(env, resp, "collect", "fixer", "--timeout", "30")
+    assert r.returncode == 0, r.stderr
+    assert "Answered 1.A." in r.stdout
+
+
+def failing_slack_dm(env):
+    (env["fake"] / "bin/slack-dm").unlink()
+    (env["fake"] / "bin/slack-dm").write_text("#!/bin/sh\ncat >/dev/null\necho 'chat.postMessage: channel_not_found' >&2\n"
+                                              "exit 1\n")
+    (env["fake"] / "bin/slack-dm").chmod(0o755)
+
+
+@pytest.mark.xfail(strict=True, reason="bug: collect --slack captures slack-dm's stderr and dies with a Python "
+                                       "traceback, so the reason the post failed (channel_not_found) is never shown")
+def test_collect_slack_failure_says_why_the_post_failed(env):
+    failing_slack_dm(env)
+    r = run(env, COLLECT_DONE, "collect", "blog", "--slack")
+    assert r.returncode != 0
+    assert "channel_not_found" in r.stderr and "Traceback" not in r.stderr
+
+
+@pytest.mark.xfail(strict=True, reason="bug: the first failed Slack post ends collect, so the summaries of the "
+                                       "remaining agents are neither printed nor posted although they were collected")
+def test_collect_slack_failure_still_prints_every_summary(env):
+    failing_slack_dm(env)
+    r = run(env, COLLECT_DONE, "collect", "alpha", "beta", "--slack")
+    assert r.returncode != 0
+    heads = [l for l in r.stdout.splitlines() if l.startswith("=== ")]
+    assert heads == ["=== alpha · done", "=== beta · done"], r.stdout
+
+
+@pytest.mark.xfail(strict=True, reason="bug: one unknown agent name makes collect exit with nothing printed; the "
+                                       "summaries of the other agents, already waited for, are thrown away")
+def test_collect_with_one_unknown_agent_still_prints_the_others(env):
+    # herdr knows no agent "typo"; every other call goes to the recorder (moved, under its own name).
+    (env["fake"] / "recorder").mkdir()
+    herdr = env["fake"] / "bin/herdr"
+    herdr.rename(env["fake"] / "recorder/herdr")
+    herdr.write_text('#!/bin/bash\nif [[ "$1 $2 $3" == "agent get typo" ]]; then echo "no agent named typo" >&2; '
+                     f'exit 1; fi\nexec {env["fake"] / "recorder/herdr"} "$@"\n')
+    herdr.chmod(0o755)
+    r = run(env, COLLECT_DONE, "collect", "blog", "typo")
+    assert "=== blog · done" in r.stdout and "2. verified B" in r.stdout, (r.stdout, r.stderr)
+    assert "typo" in r.stderr
+
+
+@pytest.mark.xfail(strict=True, reason="bug: retire accepts any HANDOVER file up to 5 s older than its own start, so "
+                                       "a handoff another agent in the same project just wrote lets it close an agent "
+                                       "that wrote none")
+def test_retire_does_not_take_a_handover_written_before_it_started(env):
+    # E.g. `orch retire a; orch retire b` for two agents in one project: b's /handoff writes nothing, a's file is 3 s old.
+    project = str(env["home"] / "code/proj")
+    fresh_handover(project, future=-3)
+    resp = {"agent get": [lifecycle_agent(env, "idle", 3, project), lifecycle_agent(env, "done", 5, project)]}
+    r = run(env, resp, "retire", "fixer")
+    assert r.returncode != 0 and "no new handoff" in r.stderr
+    assert "pane close" not in herdr_verbs(env)
+
+
+@pytest.mark.xfail(strict=True, reason="bug: when the wait for /handoff times out with the agent still working, "
+                                       "retire closes its pane anyway as soon as a HANDOVER file exists")
+def test_retire_does_not_close_an_agent_that_is_still_working(env):
+    # /handoff writes the file first and goes on (commits, cleans up); the docs say retire only closes settled agents.
+    project = str(env["home"] / "code/proj")
+    fresh_handover(project)
+    resp = {"agent get": [lifecycle_agent(env, "done", 3, project), lifecycle_agent(env, "working", 4, project)]}
+    r = run(env, resp, "retire", "fixer", "--timeout", "1")
+    assert r.returncode != 0
+    assert "pane close" not in herdr_verbs(env)
+
+
+@pytest.mark.xfail(strict=True, reason="bug: when agent start fails and the agent is unknown to herdr, dispatch "
+                                       "reports the failed 'agent get' instead of why the start failed")
+def test_dispatch_reports_why_the_agent_did_not_start(env):
+    project = str(env["home"] / "code/proj")
+    resp = dispatch_responses(env, {"workspaces": []}, **{
+        "agent start": {"rc": 1, "stdout": "claude: command not found"},
+        "agent get": {"rc": 1, "stdout": "no agent named fixer"}})
+    r = run(env, resp, "dispatch", "--project", project, "--name", "fixer", "--prompt", "x")
+    assert r.returncode != 0 and "claude: command not found" in r.stderr, r.stderr
+
+
+@pytest.mark.xfail(strict=True, reason="bug: on --machine the project path is not normalized, so a trailing '/' "
+                                       "misses the project's workspace and dispatch opens a second one")
+def test_dispatch_on_a_machine_finds_the_workspace_despite_a_trailing_slash(env):
+    project = "/home/someone/code/proj"
+    ws = {"workspaces": [{"workspace_id": "w5", "label": "proj", "worktree": {"checkout_path": project}}]}
+    r = run(env, dispatch_responses(env, ws), "--machine", "cloud", "dispatch", "--project", project + "/",
+            "--name", "fixer", "--prompt", "x")
+    assert r.returncode == 0, r.stderr
+    verbs = [" ".join(c["args"][2:4]) for c in calls(env)]
+    assert "tab create" in verbs and "workspace create" not in verbs

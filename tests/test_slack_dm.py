@@ -29,6 +29,7 @@ class FakeSlack:
         # Off: history returns every message (most tests). On: like the documented API, the newest `limit`
         # messages after `oldest`, newest first.
         self.history_paged = False
+        self.http_status = 200  # the HTTP status of every API answer; Slack answers a rate limit with 429
         self.lock = threading.Lock()
         fake = self
 
@@ -89,7 +90,7 @@ class FakeSlack:
                     else:
                         out = {"ok": False, "error": f"unexpected {method}"}
                 data = json.dumps(out).encode()
-                self.send_response(200)
+                self.send_response(fake.http_status)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(data)))
                 self.end_headers()
@@ -886,3 +887,58 @@ def test_more_than_fifty_new_messages_are_all_delivered_over_several_polls(wrapp
     for _ in range(3):
         got += texts(call("poll").stdout)
     assert sorted(got, key=lambda t: int(t[1:])) == [f"m{i}" for i in range(1, 61)]
+
+
+# --- bug hunt: each xfail below is a reproduced bug; the test states the correct behaviour ---------------------------
+
+@pytest.mark.xfail(strict=True, reason="bug: the upload copy is named <epoch second>-<basename> in one directory for "
+                                       "all channels, so two uploads of files with the same name in the same second "
+                                       "overwrite each other's copy; one fails (or shares the other's file)")
+def test_two_agents_uploading_files_of_the_same_name_at_once_both_succeed(wrapper, slack, tmp_path):
+    # Two agents, each on its own channel as the docs advise, both upload their demo.png in the same second. `date` is
+    # pinned to one second and the token command is slow, so both copies are in place before either is read.
+    fake, _, call = wrapper
+    _, home = slack
+    fake.channels = [{"id": "C1", "name": "a"}, {"id": "C2", "name": "b"}]
+    clock = tmp_path / "clock"
+    clock.mkdir()
+    (clock / "date").write_text('#!/bin/bash\nif [[ "$*" == "+%s" ]]; then echo 1790000000; else exec /bin/date "$@"; fi\n')
+    (clock / "date").chmod(0o755)
+    files = []
+    for agent in ("a", "b"):
+        (tmp_path / agent).mkdir()
+        f = tmp_path / agent / "demo.png"
+        f.write_bytes(f"png of {agent}".encode())
+        files.append((agent, f))
+
+    def upload(agent, f):
+        return call("upload", str(f), stdin=f"from {agent}", host=None, opts=("--channel", f"#{agent}", "--as", agent),
+                    PATH=f"{clock}:{call.env['PATH']}", SLACK_DM_TOKEN_CMD="sleep 1; echo test-token")
+    with ThreadPoolExecutor(max_workers=2) as ex:
+        results = list(ex.map(lambda af: upload(*af), files))
+    assert [r.returncode for r in results] == [0, 0], [r.stderr for r in results]
+    assert sorted(c["channel_id"] for c in fake.completed) == ["C1", "C2"]
+
+
+@pytest.mark.xfail(strict=True, reason="bug: when the upload to Slack fails, the copy in the upload directory is never "
+                                       "deleted; every retry leaves one more copy (of a video, say) on the host")
+def test_a_failed_upload_leaves_no_copy_behind(wrapper, slack, tmp_path):
+    _, _, call = wrapper
+    _, home = slack
+    video = tmp_path / "demo.mp4"
+    video.write_bytes(b"video")
+    r = call("upload", str(video), stdin="demo", host=None, SLACK_DM_TOKEN_CMD="exit 3")
+    assert r.returncode != 0 and "exited with 3" in r.stderr
+    assert video.exists()
+    assert list((state_dir(home) / "uploads").glob("*")) == []
+
+
+@pytest.mark.xfail(strict=True, reason="bug: api() does not catch urllib's HTTPError, so Slack's rate limit (HTTP 429) "
+                                       "ends in a Python traceback instead of the '<method>: ratelimited' message "
+                                       "docs/troubleshooting.md describes")
+def test_a_rate_limited_poll_says_ratelimited(wrapper):
+    fake, _, call = wrapper
+    fake.history_error, fake.http_status = "ratelimited", 429
+    r = call("poll", host=None)
+    assert r.returncode != 0 and r.stdout == ""
+    assert "conversations.history: ratelimited" in r.stderr and "Traceback" not in r.stderr, r.stderr
