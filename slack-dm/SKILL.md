@@ -102,13 +102,15 @@ prompt says: use the slack-dm skill, post an online message, watch until <absolu
 
 ## Message numbers
 
-- `post` gives every message a number `#N`, counted per channel (the DM is one channel) from 1. The counter lives in
-  the state file; the command prints `#N <ts>`, so you never count yourself.
+- `post` gives every message a number `#N`, counted per channel (the DM is one channel, whether you name it `dm` or by
+  its ID) from 1. The counter lives in the state file; the command prints `#N <ts>`, so you never count yourself.
 - Number the questions in a message `N.1`, `N.2`, …; give options as A, B, C, D. The user can answer several
   messages in one reply, e.g. `20.3.A 21.1.B`. Map each answer back to its question before you act.
 - Refer to earlier messages by number, e.g. "see #18".
-- The number goes up only when the message was sent; a file lock keeps a post and a poll at the same time from
-  losing a number.
+- A number is never used twice. When Slack refuses a message, its number is free again. When Slack's answer does
+  not arrive (a timeout, a dropped connection), the post fails with `#N may have been posted; the next message is
+  #N+1`: the user may have #N, so do not resend it as is. Check the channel or ask, and if you resend, the text gets
+  the next number. A file lock keeps a post and a poll at the same time from losing a number.
 
 ## Writing messages
 

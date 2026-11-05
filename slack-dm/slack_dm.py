@@ -99,6 +99,11 @@ def token():
     return value
 
 
+class Refused(SystemExit):
+    """Slack answered and did not do it (an error in its answer, or a 4xx status such as its 429 rate limit). Any other
+    failure (a timeout, a dropped connection, a 5xx from a gateway) leaves open whether Slack did it."""
+
+
 def http(what, req, timeout):
     """The body of the answer to req. An HTTP error status (Slack answers its rate limit with 429) or a network error
     ends the run with "<what>: <Slack's error>", like an error in a 200 answer, never with a traceback."""
@@ -110,7 +115,7 @@ def http(what, req, timeout):
             error = json.loads(e.read()).get("error")
         except (ValueError, AttributeError, OSError):
             error = None
-        raise SystemExit(f"{what}: {error or f'HTTP {e.code} {e.reason}'}")
+        raise (Refused if e.code < 500 else SystemExit)(f"{what}: {error or f'HTTP {e.code} {e.reason}'}")
     except (urllib.error.URLError, OSError) as e:
         raise SystemExit(f"{what}: {getattr(e, 'reason', None) or e}")
 
@@ -121,7 +126,7 @@ def api(method, **params):
                                  headers={"Authorization": "Bearer " + token()})
     d = json.loads(http(method, req, 30))
     if not d.get("ok"):
-        raise SystemExit(f"{method}: {d.get('error')}")
+        raise Refused(f"{method}: {d.get('error')}")
     return d
 
 
@@ -133,10 +138,13 @@ def upload(ch, name, comment):
         with open(path, "rb") as f:
             data = f.read()
     except FileNotFoundError:
-        raise SystemExit(f"no file {name} in {UPLOADS}")
-    slot = api("files.getUploadURLExternal", filename=name, length=len(data))
-    req = urllib.request.Request(slot["upload_url"], data=data, headers={"Authorization": "Bearer " + token()})
-    http("file upload", req, 300)
+        raise Refused(f"no file {name} in {UPLOADS}")
+    try:
+        slot = api("files.getUploadURLExternal", filename=name, length=len(data))
+        req = urllib.request.Request(slot["upload_url"], data=data, headers={"Authorization": "Bearer " + token()})
+        http("file upload", req, 300)
+    except SystemExit as e:
+        raise Refused(e.code)  # nothing reaches the channel before completeUploadExternal
     api("files.completeUploadExternal", files=json.dumps([{"id": slot["file_id"], "title": name}]),
         channel_id=ch, initial_comment=comment)
     return {"ts": slot["file_id"]}
@@ -152,16 +160,33 @@ def member_channels():
             return out
 
 
+DM_STATE = os.path.join(DIR, "state.json")
+
+
 def resolve(name):
-    """'dm' -> (None, state.json); '#name' or an ID -> (ID, state-<ID>.json). The DM keeps state.json."""
+    """'dm' -> (None, state.json); '#name' or an ID -> (ID, state-<ID>.json). The DM keeps state.json, also when it
+    is named by its ID: the human's numbers are per conversation, and a second state file would start them again."""
     if name == "dm":
-        return None, os.path.join(DIR, "state.json")
+        return None, DM_STATE
     if name.startswith("#"):
         match = [c["id"] for c in member_channels() if c["name"] == name[1:]]
         if not match:
             raise SystemExit(f"the bot is not in {name}; `slack-dm channels` lists the channels it is in")
         name = match[0]
+    if name.startswith("D") and dm_channel() == name:
+        return None, DM_STATE
     return name, os.path.join(DIR, f"state-{name}.json")
+
+
+def dm_channel():
+    """The ID of the bot's DM with the human, kept in state.json once known."""
+    with open(DM_STATE + ".lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        s = load(DM_STATE)
+        if "channel" not in s:
+            s["channel"] = api("conversations.open", users=USER)["channel"]["id"]
+            save(DM_STATE, s)
+        return s["channel"]
 
 
 def load(path):
@@ -237,30 +262,38 @@ def command(name, who, cmd):
         raise SystemExit(f"SLACK_DM_USER is not set: put the human's Slack member ID in {CONFIG} "
                          "or in the environment of the machine that runs slack_dm.py")
     ch, path = resolve(name)
+    if ch is None:
+        ch = dm_channel()
     # post and poll both rewrite the state file; the lock keeps a poll from dropping a new message number.
     lock = open(path + ".lock", "w")
     fcntl.flock(lock, fcntl.LOCK_EX)
     s = load(path)
-    if ch is None:
-        if "channel" not in s:
-            s["channel"] = api("conversations.open", users=USER)["channel"]["id"]
-            save(path, s)
-        ch = s["channel"]
     if cmd in ("post", "upload"):
+        token()  # a missing token is not a message that may have gone out
         n = s.get("msg_no", 0) + 1
         # "{N}" stands for this message's number, so questions can be written {N}.1, {N}.2 before it is known.
         text = base64.b64decode(sys.argv[-1]).decode().strip().replace("{N}", str(n))
         text = f"#{n} {text}"
-        if name != "dm":  # channel messages reach the phone only when they mention the human
+        if path != DM_STATE:  # channel messages reach the phone only when they mention the human
             text = f"<@{USER}> {text}"
-        if cmd == "post":
-            r = api("chat.postMessage", channel=ch, text=text)
-        else:
-            r = upload(ch, sys.argv[4], text)
-        # last_ts is not moved here: poll skips the bot's own messages by author, and moving it would drop a
-        # reply the human sent between the last poll and this post.
+        # The number is used up before the message goes out. Slack can post it while its answer does not arrive in
+        # time; the human may already have seen #n then, and a second #n would make "n.1.A" ambiguous. Only when
+        # Slack answers that it did not post it is the number free again (the lock keeps it ours meanwhile).
         s["msg_no"] = n
         save(path, s)
+        try:
+            if cmd == "post":
+                r = api("chat.postMessage", channel=ch, text=text)
+            else:
+                r = upload(ch, sys.argv[4], text)
+        except Refused:
+            s["msg_no"] = n - 1
+            save(path, s)
+            raise
+        except SystemExit as e:
+            raise SystemExit(f"{e.code}\n#{n} may have been posted; the next message is #{n + 1}")
+        # last_ts is not moved here: poll skips the bot's own messages by author, and moving it would drop a
+        # reply the human sent between the last poll and this post.
         # An upload answers with the file id, not the message ts, so only a post logs one.
         log("sent", ch, text, r["ts"] if cmd == "post" else None)
         print(f"#{n} {r['ts']}")
