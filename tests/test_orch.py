@@ -707,6 +707,29 @@ def test_ctx_fails_when_the_screen_shows_no_context_usage(env):
     assert r.returncode != 0 and r.stdout == "" and "no context usage on blog's screen" in r.stderr
 
 
+def test_prompt_warns_when_the_agent_has_not_reacted_after_60_seconds(env):
+    # Takes the real 60 s: the agent's state never changes, so orch polls until its limit, then says where to look.
+    r = run(env, {"agent get": agent_state("idle", 4)}, "prompt", "fixer", "anyone there?")
+    assert r.returncode == 0, r.stderr
+    assert r.stdout == "fixer: task sent\n"
+    assert ("warning: fixer has not reacted to the task after 60 s; check `herdr agent read fixer`"
+            in r.stderr), r.stderr
+    gets = [c for c in calls(env) if c["args"][:2] == ["agent", "get"]]
+    assert len(gets) > 20  # polled the whole minute, every 0.5 s
+
+
+def test_retire_on_an_unknown_machine_says_so_without_a_traceback(env):
+    project = "/srv/agents/app"
+    resp = {"machine list": json.dumps([{"id": "c1", "label": "cloud", "target": "build-box"}]),
+            "agent get": [lifecycle_agent(env, "done", 3, project), lifecycle_agent(env, "done", 5, project)]}
+    r = run(env, resp, "--machine", "nosuch", "retire", "fixer")
+    assert r.returncode != 0 and r.stdout == ""
+    assert "Traceback" not in r.stderr, r.stderr
+    assert "nosuch" in r.stderr and "herdr machine list" in r.stderr, r.stderr
+    assert calls(env, "ssh") == []
+    assert "pane close" not in [" ".join(c["args"][2:4]) for c in calls(env)]
+
+
 @pytest.mark.xfail(strict=True, reason="bug: on --machine the project path is not normalized, so '..' after a "
                                        "trusted directory passes the ORCH_TRUSTED_DIRS check")
 def test_trust_on_a_machine_is_not_fooled_by_dot_dot(env):
