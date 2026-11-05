@@ -30,8 +30,9 @@ python3 -m pytest -q tests/test_orch.py
 python3 -m pytest -q tests/test_slack_dm.py -k watch
 ```
 
-A full run takes about two minutes. The slowest parts are
-`test_a_token_command_that_hangs_fails_after_30_seconds`, which waits out the real 30-second limit, the `watch`
+A full run takes about three minutes. The slowest parts are
+`test_a_token_command_that_hangs_fails_after_30_seconds`, which waits out the real 30-second limit,
+`test_prompt_warns_when_the_agent_has_not_reacted_after_60_seconds`, which waits out orch's real 60-second limit, the `watch`
 tests, which run real background watchers for a few seconds each, and the orch tests, which poll the fake herdr
 the way orch polls the real one.
 
@@ -74,7 +75,9 @@ A verb with no entry answers `{"result": {}}`. The keys `ssh` and `slack-dm` wor
 serves what a test sets: `history` (the messages `conversations.history` returns), `channels`, `fail_next` (the
 next `chat.postMessage` fails with `channel_not_found`) and `history_error`. By default `history` returns every
 message, whatever `oldest` and `limit` say. Set `history_paged = True` to get what the Slack docs describe: the
-newest `limit` messages after `oldest`, newest first.
+newest `limit` messages after `oldest`, newest first. `users.conversations` returns every channel in `channels` at once; set
+`channels_page_size = N` to get N per page with a `next_cursor`, and read the cursors the script sent in
+`channel_cursors`.
 
 ## Writing a new test
 
