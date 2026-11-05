@@ -741,8 +741,6 @@ def test_trust_on_a_machine_is_not_fooled_by_dot_dot(env):
 
 # --- bug hunt: each xfail below is a reproduced bug; the test states the correct behaviour ---------------------------
 
-@pytest.mark.xfail(strict=True, reason="bug: herdr() parses any output that starts with '{' as JSON, so collect "
-                                       "crashes with a JSONDecodeError when the agent's screen starts with a JSON line")
 def test_collect_reads_a_screen_whose_first_line_is_json(env):
     # An agent that printed JSON (a slack-dm poll, an API answer) has it at the top of its screen.
     screen = '{"ts": "2000.1", "text": "1.A"}\n❯ task\n● Answered 1.A.\n✻ Baked for 1m · done\n❯\n'

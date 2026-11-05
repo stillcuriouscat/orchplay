@@ -80,11 +80,18 @@ def herdr_cmd(*args):
     return ["herdr", *(["--machine", MACHINE] if MACHINE else []), *args]
 
 
+# These print a terminal screen as plain text, whatever is on it; every other verb answers in JSON (or not at all).
+SCREEN_VERBS = {("agent", "read"), ("pane", "read")}
+
+
 def herdr(*args, check=True):
     r = subprocess.run(herdr_cmd(*args), capture_output=True, text=True)
     if check and r.returncode != 0:
         sys.exit(f"herdr {' '.join(args[:2])} failed: {(r.stderr or r.stdout).strip()}")
     out = r.stdout.strip()
+    if tuple(args[:2]) in SCREEN_VERBS:
+        # A screen can start with '{' (an agent that printed JSON); it is still text.
+        return out
     return json.loads(out)["result"] if out.startswith("{") else out
 
 
