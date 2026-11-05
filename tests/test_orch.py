@@ -714,3 +714,30 @@ def test_trust_on_a_machine_is_not_fooled_by_dot_dot(env):
             "/home/someone/code/../../../srv/other", "--name", "fixer", "--prompt", "x")
     assert r.returncode != 0 and "by hand" in r.stderr
     assert "agent send-keys" not in herdr_verbs(env)
+
+
+# --- shell quoting: values that reach a shell, here or on the --machine host ---------------------------------------
+
+REMOTE_SHELL_SSH = textwrap.dedent("""\
+    #!/bin/sh
+    # Like the real ssh: the last argument is one command line for the remote user's login shell (here: sh).
+    for last; do :; done
+    exec sh -c "$last"
+""")
+
+
+@pytest.mark.parametrize("dirname", ["my proj", "it's $(cd; touch pwned)", "a;cd;touch pwned;b", "`cd;touch pwned`"])
+def test_retire_on_machine_finds_the_handover_of_a_project_with_shell_characters(env, dirname):
+    # The project path from herdr went into the ssh command line as is: a space split it into two find roots, and
+    # $(...), ; or backquotes in it ran on the remote host.
+    project = env["tmp"] / "srv" / dirname
+    f = fresh_handover(project)
+    (env["fake"] / "bin/ssh").write_text(REMOTE_SHELL_SSH)
+    resp = {"machine list": json.dumps([{"id": "c1", "label": "cloud", "target": "build-box"}]),
+            "agent get": [lifecycle_agent(env, "done", 3, str(project)),
+                          lifecycle_agent(env, "done", 5, str(project))]}
+    r = run(env, resp, "--machine", "cloud", "retire", "fixer")
+    assert not (env["home"] / "pwned").exists(), "the project path ran as a command on the remote host"
+    assert r.returncode == 0, r.stderr
+    assert f"handoff: {f}" in r.stdout
+    assert calls(env)[-1]["args"] == ["--machine", "cloud", "pane", "close", "w9:p1"]
