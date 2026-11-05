@@ -26,7 +26,7 @@ Settings are read on the machine this runs on: the environment wins, then NAME=v
     SLACK_DM_TOKEN_FILE  (default ~/.config/slack-dm/token)
     SLACK_DM_STATE_DIR   state files, the message log and the upload directory (default ~/.local/state/slack-dm)
 """
-import base64, fcntl, functools, json, os, re, signal, subprocess, sys, time, urllib.parse, urllib.request
+import base64, fcntl, functools, json, os, re, signal, subprocess, sys, time, urllib.error, urllib.parse, urllib.request
 
 HOME = os.path.expanduser("~")
 CONFIG_DIR = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.join(HOME, ".config"), "slack-dm")
@@ -98,12 +98,27 @@ def token():
     return value
 
 
+def http(what, req, timeout):
+    """The body of the answer to req. An HTTP error status (Slack answers its rate limit with 429) or a network error
+    ends the run with "<what>: <Slack's error>", like an error in a 200 answer, never with a traceback."""
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return r.read()
+    except urllib.error.HTTPError as e:
+        try:
+            error = json.loads(e.read()).get("error")
+        except (ValueError, AttributeError, OSError):
+            error = None
+        raise SystemExit(f"{what}: {error or f'HTTP {e.code} {e.reason}'}")
+    except (urllib.error.URLError, OSError) as e:
+        raise SystemExit(f"{what}: {getattr(e, 'reason', None) or e}")
+
+
 def api(method, **params):
     data = urllib.parse.urlencode(params).encode()
     req = urllib.request.Request(API + method, data=data,
                                  headers={"Authorization": "Bearer " + token()})
-    with urllib.request.urlopen(req, timeout=30) as r:
-        d = json.load(r)
+    d = json.loads(http(method, req, 30))
     if not d.get("ok"):
         raise SystemExit(f"{method}: {d.get('error')}")
     return d
@@ -120,8 +135,7 @@ def upload(ch, name, comment):
         raise SystemExit(f"no file {name} in {UPLOADS}")
     slot = api("files.getUploadURLExternal", filename=name, length=len(data))
     req = urllib.request.Request(slot["upload_url"], data=data, headers={"Authorization": "Bearer " + token()})
-    with urllib.request.urlopen(req, timeout=300) as r:
-        r.read()
+    http("file upload", req, 300)
     api("files.completeUploadExternal", files=json.dumps([{"id": slot["file_id"], "title": name}]),
         channel_id=ch, initial_comment=comment)
     os.remove(path)

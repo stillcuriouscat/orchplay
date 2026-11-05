@@ -18,7 +18,9 @@ named here are read on that machine.
 | `chat.postMessage: not_in_channel`, `conversations.history: channel_not_found` | The bot is not in that channel. Invite it in Slack (`/invite @slack-dm`). |
 | `<method>: missing_scope` | The Slack app lacks a scope; compare it with the manifest in the README and reinstall the app. |
 | `<method>: invalid_auth` / `not_authed` | The token is wrong or was revoked. |
-| `<method>: ratelimited` | Slack's rate limit. Poll less often (`watch --interval`). |
+| `<method>: ratelimited` | Slack's rate limit (HTTP 429). Poll less often (`watch --interval`). |
+| `<method>: HTTP <code> <reason>`, `file upload: HTTP <code> <reason>` | Slack answered with an HTTP error and no Slack error name. A 5xx is Slack's side; try again later. |
+| `<method>: <network error>` (e.g. `timed out`, `[Errno -2] Name or service not known`) | No answer from Slack: check the network of the machine that runs `slack_dm.py`. |
 | `the bot is not in #<name>; ...` | `--channel '#name'` names a channel the bot is not a member of. `slack-dm channels` lists the ones it is in. |
 | `<name> is polling this channel; use another channel (...)` | Another `--as` identity polled this channel in the last 120 seconds. Give each agent its own channel. If that agent is gone, wait two minutes. |
 | `no such file: <path>` (exit code 2) | `upload` got a path that does not exist. |

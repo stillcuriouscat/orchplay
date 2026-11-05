@@ -978,9 +978,6 @@ def test_a_failed_upload_leaves_no_copy_behind(wrapper, slack, tmp_path):
     assert list((state_dir(home) / "uploads").glob("*")) == []
 
 
-@pytest.mark.xfail(strict=True, reason="bug: api() does not catch urllib's HTTPError, so Slack's rate limit (HTTP 429) "
-                                       "ends in a Python traceback instead of the '<method>: ratelimited' message "
-                                       "docs/troubleshooting.md describes")
 def test_a_rate_limited_poll_says_ratelimited(wrapper):
     fake, _, call = wrapper
     fake.history_error, fake.http_status = "ratelimited", 429
