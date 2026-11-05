@@ -242,7 +242,13 @@ def cmd_dispatch(a):
     started = subprocess.run(herdr_cmd("agent", "start", a.name, "--kind", a.kind, "--pane", pane,
                                        "--timeout", "60000", "--", *agent_args), capture_output=True, text=True)
     if started.returncode != 0:
-        if agent_status(a.name) != "blocked":
+        # A start that stops at the folder-trust question fails but leaves a blocked agent; any other failure may
+        # leave no agent at all, and then the reason is in the start's own output, not in a failed `agent get`.
+        try:
+            blocked = agent_status(a.name) == "blocked"
+        except HerdrError:
+            blocked = False
+        if not blocked:
             sys.exit(f"agent start failed: {(started.stderr or started.stdout).strip()}")
         accept_trust(a.name, pane, a.kind, project)
         herdr("agent", "wait", a.name, "--until", "idle", "--timeout", "60000")

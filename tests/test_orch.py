@@ -805,8 +805,6 @@ def test_retire_does_not_close_an_agent_that_is_still_working(env):
     assert "pane close" not in herdr_verbs(env)
 
 
-@pytest.mark.xfail(strict=True, reason="bug: when agent start fails and the agent is unknown to herdr, dispatch "
-                                       "reports the failed 'agent get' instead of why the start failed")
 def test_dispatch_reports_why_the_agent_did_not_start(env):
     project = str(env["home"] / "code/proj")
     resp = dispatch_responses(env, {"workspaces": []}, **{
