@@ -41,7 +41,15 @@ Expected result: everything passes, with one skipped test and the `xfail`s liste
 - `skipped`: the Claude Code `grep` replay of the lost-replies case runs only when `SLACK_DM_TEST_CLAUDE_BIN`
   names a claude binary; with `make test`, that binary must also be mounted into the container.
 - `xfail`: known bugs, each with its reason in the `xfail` marker. Each one is `strict`: when the bug gets
-  fixed, the test passes, and the run reports that as a failure. Then remove the marker.
+  fixed, the test passes, and the run reports that as a failure. Then remove the marker. Two are open:
+  `test_trust_on_a_machine_is_not_fooled_by_dot_dot` (`orch`: `..` in a `--machine` project path passes the
+  `ORCH_TRUSTED_DIRS` check) and `test_more_than_fifty_new_messages_are_all_delivered_over_several_polls`
+  (`slack-dm`: a suspected bug, peek asks for at most 50 messages newest first).
+
+A clean run on this branch reads `150 passed, 1 skipped, 2 xfailed`.
+
+`test_two_agents_uploading_files_of_the_same_name_at_once_both_succeed` races two real uploads, so without the
+fix it guards (a random part in the upload copy's name) it fails most runs, not every run.
 
 ## What the fakes are
 
@@ -73,7 +81,8 @@ A verb with no entry answers `{"result": {}}`. The keys `ssh` and `slack-dm` wor
 
 `FakeSlack` records what the scripts send (`posts`, `post_params`, `uploads`, `completed`, `opened`, `auth`) and
 serves what a test sets: `history` (the messages `conversations.history` returns), `channels`, `fail_next` (the
-next `chat.postMessage` fails with `channel_not_found`) and `history_error`. By default `history` returns every
+next `chat.postMessage` fails with `channel_not_found`), `history_error` and `http_status` (the HTTP status of
+every answer, 200 by default; 429 answers like Slack's rate limit). By default `history` returns every
 message, whatever `oldest` and `limit` say. Set `history_paged = True` to get what the Slack docs describe: the
 newest `limit` messages after `oldest`, newest first. `users.conversations` returns every channel in `channels` at once; set
 `channels_page_size = N` to get N per page with a `next_cursor`, and read the cursors the script sent in
