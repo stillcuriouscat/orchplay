@@ -304,12 +304,30 @@ def collect_one(name, timeout_s, lines):
 def cmd_collect(a):
     with ThreadPoolExecutor(max_workers=len(a.names)) as ex:
         results = list(ex.map(lambda n: collect_one(n, a.timeout, a.lines), a.names))
+    unposted = 0
     for name, status, summary in results:
-        print(f"=== {name} · {status}\n{summary}\n")
-        if a.slack:
-            text = f"[{name} · {status}]\n```\n{summary}\n```"
-            subprocess.run([str(SLACK), "--channel", SLACK_CHANNEL, "--as", "Orchestrator", "post"],
-                           input=text, text=True, capture_output=True, check=True)
+        print(f"=== {name} · {status}\n{summary}\n", flush=True)
+        if a.slack and not post_summary(name, status, summary):
+            unposted += 1
+    if unposted:
+        # Every summary is printed above; only the Slack copy is missing.
+        sys.exit(f"{unposted} of {len(results)} summaries not posted to {SLACK_CHANNEL}")
+
+
+def post_summary(name, status, summary):
+    """Post one summary with slack-dm; on failure say why on stderr and return False."""
+    text = f"[{name} · {status}]\n```\n{summary}\n```"
+    try:
+        r = subprocess.run([str(SLACK), "--channel", SLACK_CHANNEL, "--as", "Orchestrator", "post"],
+                           input=text, text=True, capture_output=True)
+    except OSError as e:
+        why = f"cannot run {SLACK}: {e.strerror}"
+    else:
+        if r.returncode == 0:
+            return True
+        why = (r.stderr or r.stdout).strip() or f"{SLACK} exited with {r.returncode}"
+    print(f"posting {name}'s summary to {SLACK_CHANNEL} failed: {why}", file=sys.stderr)
+    return False
 
 
 def context_percent(screen):

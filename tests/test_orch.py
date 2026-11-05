@@ -757,8 +757,6 @@ def failing_slack_dm(env):
     (env["fake"] / "bin/slack-dm").chmod(0o755)
 
 
-@pytest.mark.xfail(strict=True, reason="bug: collect --slack captures slack-dm's stderr and dies with a Python "
-                                       "traceback, so the reason the post failed (channel_not_found) is never shown")
 def test_collect_slack_failure_says_why_the_post_failed(env):
     failing_slack_dm(env)
     r = run(env, COLLECT_DONE, "collect", "blog", "--slack")
@@ -766,8 +764,6 @@ def test_collect_slack_failure_says_why_the_post_failed(env):
     assert "channel_not_found" in r.stderr and "Traceback" not in r.stderr
 
 
-@pytest.mark.xfail(strict=True, reason="bug: the first failed Slack post ends collect, so the summaries of the "
-                                       "remaining agents are neither printed nor posted although they were collected")
 def test_collect_slack_failure_still_prints_every_summary(env):
     failing_slack_dm(env)
     r = run(env, COLLECT_DONE, "collect", "alpha", "beta", "--slack")

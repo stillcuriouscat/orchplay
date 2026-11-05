@@ -48,6 +48,8 @@ message sent or received.
 | `<name> is still working; retire it after it settles` | `retire` only closes settled agents. |
 | `<name> is waiting for the user during /handoff; it stays open:` (exit code 2) | `/handoff` asks a question; answer it in the pane, then retire again. |
 | `no new handoff file under <dir>/handoffs; <name> stays open` | Your `handoff` skill did not write `handoffs/HANDOVER_*.md` in the project. |
+| `posting <name>'s summary to <channel> failed: <slack-dm's message>` | `collect --slack` could not post that summary; the message is slack-dm's own (see the slack-dm table above). Every summary is still printed. |
+| `<n> of <m> summaries not posted to <channel>` (exit code 1) | The last line after one or more failed posts above. Fix the cause, then post again with `orch collect ... --slack`. |
 | `no saved Herdr machine '<label>'; ...` | `retire --machine` could not find that label or id in `herdr machine list`, so it cannot check the handoff file over ssh. The agent stays open; retire again with a label from that list. |
 
 Where to look: `~/.local/state/orchestrator/dispatch.jsonl` has one JSON line per dispatch.
