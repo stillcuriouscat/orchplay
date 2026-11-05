@@ -17,6 +17,7 @@ import datetime
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 import time
@@ -327,7 +328,9 @@ def newest_handover(project, since):
         if m["label"] == MACHINE or m["id"] == MACHINE), None)
     if target is None:
         sys.exit(f"no saved Herdr machine {MACHINE!r}; `herdr machine list` shows the saved ones")
-    out = subprocess.run(["ssh", target, f"find {project}/handoffs -name 'HANDOVER_*.md' -newermt @{int(since)} "
+    # ssh joins its arguments into one line for the remote login shell, so the path is quoted for that shell.
+    handoffs = shlex.quote(f"{project}/handoffs")
+    out = subprocess.run(["ssh", target, f"find {handoffs} -name 'HANDOVER_*.md' -newermt @{int(since)} "
                           "-printf '%T@ %p\\n' 2>/dev/null | sort -n | tail -1 | cut -d' ' -f2-"],
                          capture_output=True, text=True, timeout=60).stdout.strip()
     return out.splitlines()[-1] if out else None

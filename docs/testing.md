@@ -47,7 +47,7 @@ Expected result: everything passes, with one skipped test and the `xfail`s liste
 
 | Test file | Entry point | Fakes |
 |---|---|---|
-| `tests/test_slack_dm.py` | `slack_dm.py` on stdin; the `slack-dm` wrapper | A local HTTP server that acts as the Slack Web API (`SLACK_DM_API` points at it); `ssh` that runs the remote command in a local `bash -c`; `scp` that copies locally |
+| `tests/test_slack_dm.py` | `slack_dm.py` on stdin; the `slack-dm` wrapper | A local HTTP server that acts as the Slack Web API (`SLACK_DM_API` points at it); `ssh` that runs the remote command in a local `bash -c` (or `sh -c`, for a host whose login shell is not bash); `scp` that copies locally, or through a shell like scp's original protocol (the wrapper no longer calls it) |
 | `tests/test_orch.py` | `orch/orch` | A recorder installed as `herdr`, `ssh` and `slack-dm` on `PATH`; it logs each call to `calls.jsonl` and answers from `responses.json` |
 | `tests/test_orch_tick.py` | `orchestrator/bin/orch-tick` under `bash` | `herdr` and `notify-send` recorders in `~/.local/bin`, with `PATH=/usr/bin:/bin` as under cron |
 
