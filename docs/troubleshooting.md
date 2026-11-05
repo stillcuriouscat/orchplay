@@ -46,6 +46,7 @@ message sent or received.
 | `warning: <name> has not reacted to the task after 60 s; ...` | The task was typed but the agent's state did not change. Check the agent with `herdr agent read <name>`. |
 | `no context usage on <name>'s screen` | `ctx` did not find a context-usage line; the agent's status line may be off or have a new layout. |
 | `<name> is still working; retire it after it settles` | `retire` only closes settled agents. |
+| `<name> is still working <n> s after /handoff; it stays open, ...` | `/handoff` was still running when `retire --timeout` ran out (default 900 s); it may have written the file and still be committing. Let it finish, then retire again, or give a longer `--timeout`. |
 | `<name> is waiting for the user during /handoff; it stays open:` (exit code 2) | `/handoff` asks a question; answer it in the pane, then retire again. |
 | `no new handoff file under <dir>/handoffs; <name> stays open` | Your `handoff` skill did not write `handoffs/HANDOVER_*.md` in the project after `retire` sent it. A file written before that (another agent's, or an earlier one) does not count. With `--machine`, the file's time is compared with this machine's clock, so the two clocks must agree (NTP). |
 | `<name>: herdr <verb> failed: <herdr's message>` (from `collect`) | Herdr could not answer for that agent: a typo in the name, or its pane was closed. The other agents' summaries are still printed; `collect` then ends with `<n> of <m> agents not collected` and exit code 1. `herdr agent list` shows the names. |

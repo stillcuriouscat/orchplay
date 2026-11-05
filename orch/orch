@@ -387,7 +387,11 @@ def cmd_retire(a):
     started = time.time()
     send_task(a.name, skill_command(info["agent"], "handoff"), before=info["state_change_seq"])
     subprocess.run(herdr_cmd("agent", "wait", a.name, "--timeout", str(a.timeout * 1000)), capture_output=True)
-    if agent_status(a.name) == "blocked":
+    status = agent_status(a.name)
+    if status == "working":
+        # /handoff writes the file first and goes on (commits, cleanup); a pane closed now loses that work.
+        sys.exit(f"{a.name} is still working {a.timeout} s after /handoff; it stays open, retire it after it settles")
+    if status == "blocked":
         # /handoff asks the user before touching global memory or permissions.
         print(f"{a.name} is waiting for the user during /handoff; it stays open:")
         print(herdr("agent", "read", a.name, "--source", "visible", "--lines", "40"))

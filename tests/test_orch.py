@@ -795,8 +795,6 @@ def test_retire_does_not_take_a_handover_written_before_it_started(env):
     assert "pane close" not in herdr_verbs(env)
 
 
-@pytest.mark.xfail(strict=True, reason="bug: when the wait for /handoff times out with the agent still working, "
-                                       "retire closes its pane anyway as soon as a HANDOVER file exists")
 def test_retire_does_not_close_an_agent_that_is_still_working(env):
     # /handoff writes the file first and goes on (commits, cleans up); the docs say retire only closes settled agents.
     project = str(env["home"] / "code/proj")
