@@ -54,20 +54,33 @@ usage() {
   sed -n '2,/^[^#]/{/^#/s/^# \{0,1\}//p}' "$0"
 }
 
+# A word for the shell, in single quotes.
+quote() {
+  printf "'%s'" "${1//\'/\'\\\'\'}"
+}
+
+# Each argument as a word for the shell on $HOST. ssh joins its arguments into one command line for the login shell
+# there, which need not be bash: printf %q writes $'...' (for a newline, or for "·" without a UTF-8 locale, as under
+# cron), and sh reads that as a literal "$" and backslashes. Plain single quotes mean the same in every POSIX shell.
+quote_all() {
+  local arg sep=""
+  for arg; do
+    printf '%s' "$sep"
+    if [[ $arg =~ ^[A-Za-z0-9_@%+=:,./-]+$ ]]; then printf '%s' "$arg"; else quote "$arg"; fi   # like shlex.quote
+    sep=" "
+  done
+}
+
+SSH_OPTS=(-o ConnectTimeout=15 -o BatchMode=yes
+          -o ControlMaster=auto -o ControlPath="$HOME/.ssh/cm-slack-dm-%r@%h" -o ControlPersist=15m)
+
 # Run slack_dm.py here, or on $HOST with the script on ssh stdin, so nothing has to be installed there.
 helper() {
   if [[ -z $HOST ]]; then
     python3 - "$CHANNEL" "$WHO" "$@" <"$PY"
   else
-    timeout 60 ssh -o ConnectTimeout=15 -o BatchMode=yes \
-      -o ControlMaster=auto -o ControlPath="$HOME/.ssh/cm-slack-dm-%r@%h" -o ControlPersist=15m \
-      "$HOST" "python3 - $(printf '%q ' "$CHANNEL" "$WHO" "$@")" <"$PY"   # ssh joins args into one remote command
+    timeout 60 ssh "${SSH_OPTS[@]}" "$HOST" "python3 - $(quote_all "$CHANNEL" "$WHO" "$@")" <"$PY"
   fi
-}
-
-# A word for the shell, in single quotes.
-quote() {
-  printf "'%s'" "${1//\'/\'\\\'\'}"
 }
 
 # What in a peek's output is not the helper's JSON (ssh warnings on stderr) goes back to stderr, never to the agent
@@ -125,17 +138,21 @@ case ${1:-} in
     ;;
   upload)
     # slack_dm.py only shares (and then deletes) files in its own upload directory, so a copy goes there first;
-    # the script itself travels on ssh stdin, so a remote copy goes over with scp. The message text is read before
+    # the script itself travels on ssh stdin, so a remote copy goes over ssh stdin too. The message text is read before
     # anything runs ssh: an ssh that reads the pipe to its end would swallow it (2026-11-04, 3 messages lost).
     file=${2:-}
     [[ -f $file ]] || { echo "no such file: $file" >&2; exit 2; }
     text="[$WHO] $(cat)"
     dir=$(helper upload-dir)
-    name="$(date +%s)-$(basename "$file")"
+    # The directory is shared by every channel and agent on that host: a random part keeps two uploads of the same
+    # file name in the same second (two agents' demo.png) from writing, sharing or deleting each other's copy.
+    name="$(date +%s)-$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')-$(basename "$file")"
     if [[ -z $HOST ]]; then
       cp "$file" "$dir/$name"
     else
-      scp -q -o BatchMode=yes "$file" "$HOST:$dir/$name"
+      # Not scp: its original protocol (default before OpenSSH 9.0, `scp -O` since) hands HOST:PATH to the login shell
+      # on the host unquoted, so a space or $(...) in the file name split the path or ran there. Quoted here instead.
+      ssh "${SSH_OPTS[@]}" "$HOST" "cat > $(quote "$dir/$name")" <"$file"
     fi
     helper upload "$name" "$(printf '%s' "$text" | base64 | tr -d '\n')"
     ;;

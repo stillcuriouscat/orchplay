@@ -2,7 +2,8 @@
 # Send a scheduled routine prompt to the orchestrator agent in Herdr.
 # Usage: orch-tick <routine-name>   (called from crontab; see ../crontab.example)
 # ORCH_AGENT: the orchestrator's Herdr agent name or pane id (default: orchestrator).
-# Log: ${ORCH_STATE_DIR:-~/.local/state/orchestrator}/tick.log; a failed delivery also pops up a desktop notification.
+# Log: ${ORCH_STATE_DIR:-~/.local/state/orchestrator}/tick.log; a failed delivery also pops up a desktop notification
+# and ends with exit status 1.
 set -u
 export PATH="$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin:${PATH:-}"
 AGENT="${ORCH_AGENT:-orchestrator}"
@@ -13,13 +14,17 @@ LOG="$LOG_DIR/tick.log"
 routine="${1:?routine name required}"
 msg="[Routine] ${routine} ($(date '+%F %a %H:%M')). Run it as the \"Routines\" section of your CLAUDE.md describes."
 
+rc=0
 {
   echo "$(date '+%F %T') tick=$routine agent=$AGENT"
   if herdr agent prompt "$AGENT" "$msg" 2>&1; then
     echo "$(date '+%F %T') delivered"
   else
+    rc=1
     echo "$(date '+%F %T') FAILED"
     DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$(id -u)/bus" \
       notify-send -u critical -a "Orchestrator" "Routine not delivered" "$routine → $AGENT, see $LOG"
   fi
 } >> "$LOG" 2>&1
+# The status is the delivery's, not notify-send's: cron (MAILTO) and any wrapper must see a failed tick as failed.
+exit "$rc"

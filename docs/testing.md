@@ -30,8 +30,9 @@ python3 -m pytest -q tests/test_orch.py
 python3 -m pytest -q tests/test_slack_dm.py -k watch
 ```
 
-A full run takes about two minutes. The slowest parts are
-`test_a_token_command_that_hangs_fails_after_30_seconds`, which waits out the real 30-second limit, the `watch`
+A full run takes about three minutes. The slowest parts are
+`test_a_token_command_that_hangs_fails_after_30_seconds`, which waits out the real 30-second limit,
+`test_prompt_warns_when_the_agent_has_not_reacted_after_60_seconds`, which waits out orch's real 60-second limit, the `watch`
 tests, which run real background watchers for a few seconds each, and the orch tests, which poll the fake herdr
 the way orch polls the real one.
 
@@ -40,13 +41,18 @@ Expected result: everything passes, with one skipped test. No `xfail` is open at
 - `skipped`: the Claude Code `grep` replay of the lost-replies case runs only when `SLACK_DM_TEST_CLAUDE_BIN`
   names a claude binary; with `make test`, that binary must also be mounted into the container.
 - `xfail`: known bugs, each with its reason in the `xfail` marker. Each one is `strict`: when the bug gets
-  fixed, the test passes, and the run reports that as a failure. Then remove the marker.
+  fixed, the test passes, and the run reports that as a failure. Then remove the marker. None is open.
+
+A clean run reads `164 passed, 1 skipped`.
+
+`test_two_agents_uploading_files_of_the_same_name_at_once_both_succeed` races two real uploads, so without the
+fix it guards (a random part in the upload copy's name) it fails most runs, not every run.
 
 ## What the fakes are
 
 | Test file | Entry point | Fakes |
 |---|---|---|
-| `tests/test_slack_dm.py` | `slack_dm.py` on stdin; the `slack-dm` wrapper | A local HTTP server that acts as the Slack Web API (`SLACK_DM_API` points at it); `ssh` that runs the remote command in a local `bash -c`; `scp` that copies locally |
+| `tests/test_slack_dm.py` | `slack_dm.py` on stdin; the `slack-dm` wrapper | A local HTTP server that acts as the Slack Web API (`SLACK_DM_API` points at it); `ssh` that runs the remote command in a local `bash -c` (or `sh -c`, for a host whose login shell is not bash); `scp` that copies locally, or through a shell like scp's original protocol (the wrapper no longer calls it) |
 | `tests/test_orch.py` | `orch/orch` | A recorder installed as `herdr`, `ssh` and `slack-dm` on `PATH`; it logs each call to `calls.jsonl` and answers from `responses.json` |
 | `tests/test_orch_tick.py` | `orchestrator/bin/orch-tick` under `bash` | `herdr` and `notify-send` recorders in `~/.local/bin`, with `PATH=/usr/bin:/bin` as under cron |
 
@@ -72,9 +78,13 @@ A verb with no entry answers `{"result": {}}`. The keys `ssh` and `slack-dm` wor
 
 `FakeSlack` records what the scripts send (`posts`, `post_params`, `uploads`, `completed`, `opened`, `auth`) and
 serves what a test sets: `history` (the messages `conversations.history` returns), `channels`, `fail_next` (the
-next `chat.postMessage` fails with `channel_not_found`) and `history_error`. By default `history` returns every
+next `chat.postMessage` fails with `channel_not_found`), `history_error` and `http_status` (the HTTP status of
+every answer, 200 by default; 429 answers like Slack's rate limit). By default `history` returns every
 message, whatever `oldest` and `limit` say. Set `history_paged = True` to get what the Slack docs describe: pages of
 the newest `limit` messages after `oldest`, newest first, with `has_more` and `response_metadata.next_cursor`.
+`users.conversations` returns every channel in `channels` at once; set
+`channels_page_size = N` to get N per page with a `next_cursor`, and read the cursors the script sent in
+`channel_cursors`.
 
 ## Writing a new test
 

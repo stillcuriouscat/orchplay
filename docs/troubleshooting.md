@@ -18,7 +18,9 @@ named here are read on that machine.
 | `chat.postMessage: not_in_channel`, `conversations.history: channel_not_found` | The bot is not in that channel. Invite it in Slack (`/invite @slack-dm`). |
 | `<method>: missing_scope` | The Slack app lacks a scope; compare it with the manifest in the README and reinstall the app. |
 | `<method>: invalid_auth` / `not_authed` | The token is wrong or was revoked. |
-| `<method>: ratelimited` | Slack's rate limit. Poll less often (`watch --interval`). |
+| `<method>: ratelimited` | Slack's rate limit (HTTP 429). Poll less often (`watch --interval`). |
+| `<method>: HTTP <code> <reason>`, `file upload: HTTP <code> <reason>` | Slack answered with an HTTP error and no Slack error name. A 5xx is Slack's side; try again later. |
+| `<method>: <network error>` (e.g. `timed out`, `[Errno -2] Name or service not known`) | No answer from Slack: check the network of the machine that runs `slack_dm.py`. |
 | `the bot is not in #<name>; ...` | `--channel '#name'` names a channel the bot is not a member of. `slack-dm channels` lists the ones it is in. |
 | `<name> is polling this channel; use another channel (...)` | Another `--as` identity polled this channel in the last 120 seconds. Give each agent its own channel. If that agent is gone, wait two minutes. |
 | `no such file: <path>` (exit code 2) | `upload` got a path that does not exist. |
@@ -46,8 +48,13 @@ message sent or received.
 | `warning: <name> has not reacted to the task after 60 s; ...` | The task was typed but the agent's state did not change. Check the agent with `herdr agent read <name>`. |
 | `no context usage on <name>'s screen` | `ctx` did not find a context-usage line; the agent's status line may be off or have a new layout. |
 | `<name> is still working; retire it after it settles` | `retire` only closes settled agents. |
+| `<name> is still working <n> s after /handoff; it stays open, ...` | `/handoff` was still running when `retire --timeout` ran out (default 900 s); it may have written the file and still be committing. Let it finish, then retire again, or give a longer `--timeout`. |
 | `<name> is waiting for the user during /handoff; it stays open:` (exit code 2) | `/handoff` asks a question; answer it in the pane, then retire again. |
-| `no new handoff file under <dir>/handoffs; <name> stays open` | Your `handoff` skill did not write `handoffs/HANDOVER_*.md` in the project. |
+| `no new handoff file under <dir>/handoffs; <name> stays open` | Your `handoff` skill did not write `handoffs/HANDOVER_*.md` in the project after `retire` sent it. A file written before that (another agent's, or an earlier one) does not count. With `--machine`, the file's time is compared with this machine's clock, so the two clocks must agree (NTP). |
+| `<name>: herdr <verb> failed: <herdr's message>` (from `collect`) | Herdr could not answer for that agent: a typo in the name, or its pane was closed. The other agents' summaries are still printed; `collect` then ends with `<n> of <m> agents not collected` and exit code 1. `herdr agent list` shows the names. |
+| `posting <name>'s summary to <channel> failed: <slack-dm's message>` | `collect --slack` could not post that summary; the message is slack-dm's own (see the slack-dm table above). Every summary is still printed. |
+| `<n> of <m> summaries not posted to <channel>` (exit code 1) | The last line after one or more failed posts above. Fix the cause, then post again with `orch collect ... --slack`. |
+| `no saved Herdr machine '<label>'; ...` | `retire --machine` could not find that label or id in `herdr machine list`, so it cannot check the handoff file over ssh. The agent stays open; retire again with a label from that list. |
 
 Where to look: `~/.local/state/orchestrator/dispatch.jsonl` has one JSON line per dispatch.
 
@@ -55,5 +62,5 @@ Where to look: `~/.local/state/orchestrator/dispatch.jsonl` has one JSON line pe
 
 `orch-tick` prints nothing; it writes to `~/.local/state/orchestrator/tick.log` (or `$ORCH_STATE_DIR/tick.log`),
 one `tick=` line per run and then `delivered` or `FAILED` with herdr's output. A failed delivery also shows a
-desktop notification. Under cron, `PATH` is short: `orch-tick` adds `~/.local/bin` and `/usr/local/bin`, so install
+desktop notification and ends with exit status 1 (cron mails that run if `MAILTO` is set); a delivered one exits 0. Under cron, `PATH` is short: `orch-tick` adds `~/.local/bin` and `/usr/local/bin`, so install
 `herdr` in one of those or set `PATH` in the crontab.

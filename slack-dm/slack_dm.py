@@ -7,6 +7,7 @@ file is the only copy and nothing has to be installed on that host. Usage:
     python3 - <channel> <who> upload-dir < slack_dm.py             # print the upload directory, creating it
     python3 - <channel> <who> upload <name> <base64 text> < slack_dm.py
                                      # share <upload directory>/<name> with the text as its message, then delete it
+                                     # (also when the upload fails)
     python3 - <channel> <who> peek < slack_dm.py                   # the human's new messages as JSON lines, then
                                                                    # {"cursor": ts}; nothing is marked read yet
     python3 - <channel> <who> ack <ts> < slack_dm.py               # mark everything up to ts read
@@ -26,7 +27,7 @@ Settings are read on the machine this runs on: the environment wins, then NAME=v
     SLACK_DM_TOKEN_FILE  (default ~/.config/slack-dm/token)
     SLACK_DM_STATE_DIR   state files, the message log and the upload directory (default ~/.local/state/slack-dm)
 """
-import base64, fcntl, functools, json, os, re, signal, subprocess, sys, time, urllib.parse, urllib.request
+import base64, fcntl, functools, json, os, re, signal, subprocess, sys, time, urllib.error, urllib.parse, urllib.request
 
 HOME = os.path.expanduser("~")
 CONFIG_DIR = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.join(HOME, ".config"), "slack-dm")
@@ -98,19 +99,34 @@ def token():
     return value
 
 
+def http(what, req, timeout):
+    """The body of the answer to req. An HTTP error status (Slack answers its rate limit with 429) or a network error
+    ends the run with "<what>: <Slack's error>", like an error in a 200 answer, never with a traceback."""
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return r.read()
+    except urllib.error.HTTPError as e:
+        try:
+            error = json.loads(e.read()).get("error")
+        except (ValueError, AttributeError, OSError):
+            error = None
+        raise SystemExit(f"{what}: {error or f'HTTP {e.code} {e.reason}'}")
+    except (urllib.error.URLError, OSError) as e:
+        raise SystemExit(f"{what}: {getattr(e, 'reason', None) or e}")
+
+
 def api(method, **params):
     data = urllib.parse.urlencode(params).encode()
     req = urllib.request.Request(API + method, data=data,
                                  headers={"Authorization": "Bearer " + token()})
-    with urllib.request.urlopen(req, timeout=30) as r:
-        d = json.load(r)
+    d = json.loads(http(method, req, 30))
     if not d.get("ok"):
         raise SystemExit(f"{method}: {d.get('error')}")
     return d
 
 
 def upload(ch, name, comment):
-    """Share UPLOADS/name in ch with comment as its message, then delete it. Only the upload directory is touched."""
+    """Share UPLOADS/name in ch with comment as its message (main() deletes it). Only the upload directory is read."""
     name = os.path.basename(name)
     path = os.path.join(UPLOADS, name)
     try:
@@ -120,11 +136,9 @@ def upload(ch, name, comment):
         raise SystemExit(f"no file {name} in {UPLOADS}")
     slot = api("files.getUploadURLExternal", filename=name, length=len(data))
     req = urllib.request.Request(slot["upload_url"], data=data, headers={"Authorization": "Bearer " + token()})
-    with urllib.request.urlopen(req, timeout=300) as r:
-        r.read()
+    http("file upload", req, 300)
     api("files.completeUploadExternal", files=json.dumps([{"id": slot["file_id"], "title": name}]),
         channel_id=ch, initial_comment=comment)
-    os.remove(path)
     return {"ts": slot["file_id"]}
 
 
@@ -206,8 +220,22 @@ def reply_to(m):
 
 
 def main():
-    os.makedirs(DIR, exist_ok=True)
     name, who, cmd = sys.argv[1:4]
+    if cmd != "upload":
+        return command(name, who, cmd)
+    # The wrapper's copy in the upload directory is this run's to delete, whether the upload worked or not: on any
+    # failure (no token, unknown channel, a Slack error) it would otherwise stay there for good, one more per retry.
+    try:
+        return command(name, who, cmd)
+    finally:
+        try:
+            os.remove(os.path.join(UPLOADS, os.path.basename(sys.argv[4])))
+        except (FileNotFoundError, IndexError):
+            pass
+
+
+def command(name, who, cmd):
+    os.makedirs(DIR, exist_ok=True)
     if cmd == "channels":
         for c in member_channels():
             print(json.dumps({"id": c["id"], "name": c["name"], "private": c.get("is_private", False)}))

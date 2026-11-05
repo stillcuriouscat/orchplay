@@ -29,6 +29,9 @@ class FakeSlack:
         # Off: history returns every message (most tests). On: like the documented API, pages of the newest
         # `limit` messages after `oldest`, newest first, with has_more and response_metadata.next_cursor.
         self.history_paged = False
+        self.http_status = 200  # the HTTP status of every API answer; Slack answers a rate limit with 429
+        # 0: users.conversations returns every channel at once. N: N per page, with a next_cursor, as Slack does.
+        self.channels_page_size, self.channel_cursors = 0, []
         self.lock = threading.Lock()
         fake = self
 
@@ -62,7 +65,12 @@ class FakeSlack:
                         fake.opened.append(params["users"])
                         out = {"ok": True, "channel": {"id": "D0DM"}}
                     elif method == "users.conversations":
-                        out = {"ok": True, "channels": fake.channels, "response_metadata": {"next_cursor": ""}}
+                        fake.channel_cursors.append(params.get("cursor", ""))
+                        size = fake.channels_page_size or len(fake.channels) or 1
+                        start = int(params["cursor"].removeprefix("page-")) if params.get("cursor") else 0
+                        nxt = f"page-{start + size}" if start + size < len(fake.channels) else ""
+                        out = {"ok": True, "channels": fake.channels[start:start + size],
+                               "response_metadata": {"next_cursor": nxt}}
                     elif method == "files.getUploadURLExternal":
                         out = {"ok": True, "file_id": "F1", "upload_url": fake.url.replace("/api/", "/upload/F1"),
                                "length": params["length"], "filename": params["filename"]}
@@ -95,7 +103,7 @@ class FakeSlack:
                     else:
                         out = {"ok": False, "error": f"unexpected {method}"}
                 data = json.dumps(out).encode()
-                self.send_response(200)
+                self.send_response(fake.http_status)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(data)))
                 self.end_headers()
@@ -881,6 +889,44 @@ def test_watch_announces_a_new_message_at_once_and_repeats_only_when_the_reminde
     assert [l.split(" (")[0] for l in out] == ["SLACK UNREAD 1", "SLACK UNREAD 2"], out
 
 
+@pytest.mark.parametrize("source", ["file", "command"])
+def test_an_empty_token_is_refused_before_anything_reaches_slack(slack, source):
+    fake, home = slack
+    if source == "file":
+        (home / ".config/slack-dm/token").write_text("  \n")
+        env = {}
+    else:
+        env = {"SLACK_DM_TOKEN_CMD": "printf '\\n'"}
+    r = post(slack, "x", env=env)
+    assert r.returncode != 0 and r.stdout == ""
+    assert "the Slack bot token is empty" in r.stderr, r.stderr
+    assert fake.auth == [] and fake.posts == []
+
+
+def test_channels_and_channel_names_follow_every_page(slack):
+    # users.conversations returns at most `limit` channels and a next_cursor; a bot in many channels needs every page.
+    fake, _ = slack
+    fake.channels = [{"id": f"C{i:03d}", "name": f"proj-{i}"} for i in range(1, 6)]
+    fake.channels_page_size = 2
+    listed = run(slack, "channels", channel="-")
+    assert listed.returncode == 0, listed.stderr
+    assert [json.loads(l)["id"] for l in listed.stdout.splitlines()] == ["C001", "C002", "C003", "C004", "C005"]
+    assert fake.channel_cursors == ["", "page-2", "page-4"]
+    assert post(slack, "x", channel="#proj-5").returncode == 0  # a channel on the last page
+    assert fake.post_params[-1]["channel"] == "C005"
+
+
+def test_watch_refuses_an_unknown_option_before_polling(wrapper, tmp_path):
+    # "--untill" for "--until" must not start a watch that never ends; --until in the past makes a watch that
+    # ignored the typo end at once with exit 0 instead.
+    fake, _, call = wrapper
+    fake.history = [{"ts": "2000.1", "user": USER, "text": "unread"}]
+    r = call("watch", "--until", "1 minute ago", "--untill", "20:45")
+    assert r.returncode == 2 and r.stdout == "", r.stdout
+    assert "unknown option --untill" in r.stderr
+    assert ssh_calls(tmp_path) == [] and fake.auth == []
+
+
 def test_more_than_fifty_new_messages_are_all_delivered_over_several_polls(wrapper):
     fake, _, call = wrapper
     fake.history_paged = True
@@ -908,3 +954,98 @@ def test_peek_after_a_partly_read_backlog_returns_only_the_rest(wrapper):
     assert len(texts(call("poll").stdout)) == 250
     fake.history = fake.history + [{"ts": f"2000.{i:06d}", "user": USER, "text": f"m{i}"} for i in range(251, 256)]
     assert texts(call("poll").stdout) == [f"m{i}" for i in range(251, 256)]
+
+
+# --- bug hunt: bugs found by a review pass, reproduced and fixed; each test states the correct behaviour ----------
+
+def test_two_agents_uploading_files_of_the_same_name_at_once_both_succeed(wrapper, slack, tmp_path):
+    # Two agents, each on its own channel as the docs advise, both upload their demo.png in the same second. `date` is
+    # pinned to one second and the token command is slow, so both copies are in place before either is read.
+    fake, _, call = wrapper
+    _, home = slack
+    fake.channels = [{"id": "C1", "name": "a"}, {"id": "C2", "name": "b"}]
+    clock = tmp_path / "clock"
+    clock.mkdir()
+    (clock / "date").write_text('#!/bin/bash\nif [[ "$*" == "+%s" ]]; then echo 1790000000; else exec /bin/date "$@"; fi\n')
+    (clock / "date").chmod(0o755)
+    files = []
+    for agent in ("a", "b"):
+        (tmp_path / agent).mkdir()
+        f = tmp_path / agent / "demo.png"
+        f.write_bytes(f"png of {agent}".encode())
+        files.append((agent, f))
+
+    def upload(agent, f):
+        return call("upload", str(f), stdin=f"from {agent}", host=None, opts=("--channel", f"#{agent}", "--as", agent),
+                    PATH=f"{clock}:{call.env['PATH']}", SLACK_DM_TOKEN_CMD="sleep 1; echo test-token")
+    with ThreadPoolExecutor(max_workers=2) as ex:
+        results = list(ex.map(lambda af: upload(*af), files))
+    assert [r.returncode for r in results] == [0, 0], [r.stderr for r in results]
+    assert sorted(c["channel_id"] for c in fake.completed) == ["C1", "C2"]
+
+
+def test_a_failed_upload_leaves_no_copy_behind(wrapper, slack, tmp_path):
+    _, _, call = wrapper
+    _, home = slack
+    video = tmp_path / "demo.mp4"
+    video.write_bytes(b"video")
+    r = call("upload", str(video), stdin="demo", host=None, SLACK_DM_TOKEN_CMD="exit 3")
+    assert r.returncode != 0 and "exited with 3" in r.stderr
+    assert video.exists()
+    assert list((state_dir(home) / "uploads").glob("*")) == []
+
+
+def test_a_rate_limited_poll_says_ratelimited(wrapper):
+    fake, _, call = wrapper
+    fake.history_error, fake.http_status = "ratelimited", 429
+    r = call("poll", host=None)
+    assert r.returncode != 0 and r.stdout == ""
+    assert "conversations.history: ratelimited" in r.stderr and "Traceback" not in r.stderr, r.stderr
+
+
+# --- shell quoting on the ssh host: its login shell need not be bash ----------------------------------------------
+
+def use_remote_shell(tmp_path, shell):
+    """Replace the wrapper fixture's ssh with one that runs the remote command line in `shell`, as the host's login
+    shell would; it records its arguments like the original."""
+    ssh = tmp_path / "bin" / "ssh"
+    ssh.write_text("#!/bin/bash\n"
+                   'echo "$*" >> "$SSH_CALLS"\n'
+                   f'{shell} -c "${{@: -1}}"; rc=$?; cat >/dev/null; exit $rc\n')
+    ssh.chmod(0o755)
+
+
+@pytest.mark.parametrize("locale", ["C", "C.UTF-8"])
+def test_the_poller_name_survives_a_posix_login_shell_on_the_host(wrapper, slack, tmp_path, locale):
+    # The wrapper quoted the remote arguments with bash's printf %q. Without a UTF-8 locale (cron runs with none) %q
+    # writes "·" in "<--as> · <dir>" as $'\302\267', which only bash, ksh and zsh read; sh (dash) on the host took it
+    # as a literal "$Orchestrator \302\267 ...", so poll and watch from cron and from a terminal held different leases.
+    fake, _, call = wrapper
+    _, home = slack
+    use_remote_shell(tmp_path, "sh")
+    fake.history = [{"ts": "2000.1", "user": USER, "text": "1.A"}]
+    r = call("poll", LC_ALL=locale)
+    assert r.returncode == 0, r.stderr
+    assert texts(r.stdout) == ["1.A"]
+    assert json.loads((state_dir(home) / "state-C123.json").read_text())["poller"] == f"Orchestrator · {tmp_path.name}"
+
+
+@pytest.mark.parametrize("filename", ["my clip.png", "a;cd;touch pwned;b.png", "$(cd; touch pwned).png",
+                                      "`cd;touch pwned`.png", "it's.png"])
+def test_upload_of_a_file_with_shell_characters_in_its_name_over_ssh(wrapper, slack, tmp_path, filename):
+    # The copy went to the host with `scp FILE HOST:<dir>/<time>-<name>`. scp's original protocol (the default before
+    # OpenSSH 9.0, and `scp -O` since) hands that remote path to the host's login shell, so a space split it and
+    # $(...), ; or backquotes in a file name ran on the host. This scp does the same.
+    fake, _, call = wrapper
+    _, home = slack
+    (tmp_path / "bin" / "scp").write_text('#!/bin/bash\nsrc="${@: -2:1}"; dst="${@: -1}"; dst="${dst#*:}"\n'
+                                          'cd "$HOME" && sh -c "cat > $dst" < "$src"\n')
+    clip = tmp_path / "clips" / filename
+    clip.parent.mkdir()
+    clip.write_bytes(b"\x00clip\xff")
+    r = call("upload", str(clip), stdin="look")
+    assert not list(home.rglob("pwned")), "the file name ran as a command on the host"
+    assert r.returncode == 0, r.stderr
+    assert fake.uploads["F1"] == b"\x00clip\xff"
+    assert json.loads(fake.completed[0]["files"])[0]["title"].endswith("-" + filename)
+    assert not any((state_dir(home) / "uploads").iterdir())

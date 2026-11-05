@@ -77,3 +77,9 @@ def test_the_routine_prompt_carries_the_date_and_time_it_was_sent(tick):
     r, calls, _ = tick("start")
     assert r.returncode == 0, r.stderr
     assert re.match(r"\[Routine\] start \(\d{4}-\d{2}-\d{2} \w{3} \d{2}:\d{2}\)\. ", calls[0][4]), calls[0][4]
+
+
+def test_failed_delivery_exits_nonzero(tick):
+    r, _, log = tick("midday", HERDR_RC="1")
+    assert "FAILED" in log
+    assert r.returncode != 0

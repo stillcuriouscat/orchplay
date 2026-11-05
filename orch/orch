@@ -16,8 +16,8 @@ import argparse
 import datetime
 import json
 import os
-import posixpath
 import re
+import shlex
 import subprocess
 import sys
 import time
@@ -80,11 +80,22 @@ def herdr_cmd(*args):
     return ["herdr", *(["--machine", MACHINE] if MACHINE else []), *args]
 
 
+# These print a terminal screen as plain text, whatever is on it; every other verb answers in JSON (or not at all).
+SCREEN_VERBS = {("agent", "read"), ("pane", "read")}
+
+
+class HerdrError(Exception):
+    """A herdr call failed; main() prints the message and exits 1, a command that can go on catches it."""
+
+
 def herdr(*args, check=True):
     r = subprocess.run(herdr_cmd(*args), capture_output=True, text=True)
     if check and r.returncode != 0:
-        sys.exit(f"herdr {' '.join(args[:2])} failed: {(r.stderr or r.stdout).strip()}")
+        raise HerdrError(f"herdr {' '.join(args[:2])} failed: {(r.stderr or r.stdout).strip()}")
     out = r.stdout.strip()
+    if tuple(args[:2]) in SCREEN_VERBS:
+        # A screen can start with '{' (an agent that printed JSON); it is still text.
+        return out
     return json.loads(out)["result"] if out.startswith("{") else out
 
 
@@ -134,7 +145,10 @@ def find_workspace(project):
 
 
 def trusted(project):
-    """Inside one of the ORCH_TRUSTED_DIRS (colon-separated); with --machine, ~ stands for any /home/<user>."""
+    """Inside one of the ORCH_TRUSTED_DIRS (colon-separated); with --machine, ~ stands for any /home/<user>.
+    A '..' part is never trusted: on --machine it is left for the host to resolve, so it may lead out of the directory."""
+    if ".." in project.split("/"):
+        return False
     for d in filter(None, TRUSTED_DIRS.split(":")):
         if d.startswith("~/"):
             base = (r"/home/[^/]+" if MACHINE else re.escape(str(HOME))) + re.escape(d[1:].rstrip("/"))
@@ -203,13 +217,19 @@ def wait_settled(name, timeout_s):
     print(f"warning: {name} still busy after {timeout_s} s", file=sys.stderr)
 
 
+def normalize_remote_path(path):
+    """Spell an absolute path on another machine the way herdr reports it: no trailing, doubled or '.' parts.
+    '..' stays: whether it undoes a symlink is known only on that machine."""
+    return "/" + "/".join(part for part in path.split("/") if part not in ("", "."))
+
+
 def cmd_dispatch(a):
     # A remote project path cannot be resolved here; it must already be absolute on that machine.
     project = a.project if MACHINE else str(Path(a.project).expanduser().resolve())
     if not project.startswith("/"):
         sys.exit("--project must be an absolute path on the target machine")
-    # Resolve "." and ".." in words, as the local branch does, so the trust check and the herdr calls see one path.
-    project = posixpath.normpath(project)
+    if MACHINE:
+        project = normalize_remote_path(project)
     prompt = Path(a.prompt_file).read_text() if a.prompt_file else a.prompt
     if not prompt:
         sys.exit("give the task with --prompt or --prompt-file")
@@ -233,7 +253,13 @@ def cmd_dispatch(a):
     started = subprocess.run(herdr_cmd("agent", "start", a.name, "--kind", a.kind, "--pane", pane,
                                        "--timeout", "60000", "--", *agent_args), capture_output=True, text=True)
     if started.returncode != 0:
-        if agent_status(a.name) != "blocked":
+        # A start that stops at the folder-trust question fails but leaves a blocked agent; any other failure may
+        # leave no agent at all, and then the reason is in the start's own output, not in a failed `agent get`.
+        try:
+            blocked = agent_status(a.name) == "blocked"
+        except HerdrError:
+            blocked = False
+        if not blocked:
             sys.exit(f"agent start failed: {(started.stderr or started.stdout).strip()}")
         accept_trust(a.name, pane, a.kind, project)
         herdr("agent", "wait", a.name, "--until", "idle", "--timeout", "60000")
@@ -297,14 +323,44 @@ def collect_one(name, timeout_s, lines):
 
 
 def cmd_collect(a):
+    def collect(name):
+        # One agent herdr cannot answer for (a typo, a closed pane) must not throw away the others' summaries.
+        try:
+            return collect_one(name, a.timeout, a.lines)
+        except HerdrError as e:
+            print(f"{name}: {e}", file=sys.stderr, flush=True)
+            return None
+
     with ThreadPoolExecutor(max_workers=len(a.names)) as ex:
-        results = list(ex.map(lambda n: collect_one(n, a.timeout, a.lines), a.names))
-    for name, status, summary in results:
-        print(f"=== {name} · {status}\n{summary}\n")
-        if a.slack:
-            text = f"[{name} · {status}]\n```\n{summary}\n```"
-            subprocess.run([str(SLACK), "--channel", SLACK_CHANNEL, "--as", "Orchestrator", "post"],
-                           input=text, text=True, capture_output=True, check=True)
+        results = list(ex.map(collect, a.names))
+    collected = [r for r in results if r]
+    unposted = 0
+    for name, status, summary in collected:
+        print(f"=== {name} · {status}\n{summary}\n", flush=True)
+        if a.slack and not post_summary(name, status, summary):
+            unposted += 1
+    if len(collected) < len(results):
+        sys.exit(f"{len(results) - len(collected)} of {len(results)} agents not collected"
+                 + (f", {unposted} summaries not posted to {SLACK_CHANNEL}" if unposted else ""))
+    if unposted:
+        # Every summary is printed above; only the Slack copy is missing.
+        sys.exit(f"{unposted} of {len(results)} summaries not posted to {SLACK_CHANNEL}")
+
+
+def post_summary(name, status, summary):
+    """Post one summary with slack-dm; on failure say why on stderr and return False."""
+    text = f"[{name} · {status}]\n```\n{summary}\n```"
+    try:
+        r = subprocess.run([str(SLACK), "--channel", SLACK_CHANNEL, "--as", "Orchestrator", "post"],
+                           input=text, text=True, capture_output=True)
+    except OSError as e:
+        why = f"cannot run {SLACK}: {e.strerror}"
+    else:
+        if r.returncode == 0:
+            return True
+        why = (r.stderr or r.stdout).strip() or f"{SLACK} exited with {r.returncode}"
+    print(f"posting {name}'s summary to {SLACK_CHANNEL} failed: {why}", file=sys.stderr)
+    return False
 
 
 def context_percent(screen):
@@ -321,14 +377,19 @@ def cmd_ctx(a):
 
 
 def newest_handover(project, since):
-    """Newest handoffs/HANDOVER_*.md written after `since`, on this machine or the --machine host."""
+    """Newest handoffs/HANDOVER_*.md written after `since`, on this machine or the --machine host (whose clock is
+    taken to agree with this one's, as with NTP)."""
     if not MACHINE:
         files = [p for p in Path(project, "handoffs").glob("HANDOVER_*.md") if p.stat().st_mtime >= since]
         return str(max(files, key=lambda p: p.stat().st_mtime)) if files else None
-    target = next(m["target"] for m in json.loads(subprocess.run(
+    target = next((m["target"] for m in json.loads(subprocess.run(
         ["herdr", "machine", "list", "--json"], capture_output=True, text=True, check=True).stdout)
-        if m["label"] == MACHINE or m["id"] == MACHINE)
-    out = subprocess.run(["ssh", target, f"find {project}/handoffs -name 'HANDOVER_*.md' -newermt @{int(since)} "
+        if m["label"] == MACHINE or m["id"] == MACHINE), None)
+    if target is None:
+        sys.exit(f"no saved Herdr machine {MACHINE!r}; `herdr machine list` shows the saved ones")
+    # ssh joins its arguments into one line for the remote login shell, so the path is quoted for that shell.
+    handoffs = shlex.quote(f"{project}/handoffs")
+    out = subprocess.run(["ssh", target, f"find {handoffs} -name 'HANDOVER_*.md' -newermt @{since:.3f} "
                           "-printf '%T@ %p\\n' 2>/dev/null | sort -n | tail -1 | cut -d' ' -f2-"],
                          capture_output=True, text=True, timeout=60).stdout.strip()
     return out.splitlines()[-1] if out else None
@@ -338,10 +399,16 @@ def cmd_retire(a):
     info = agent_info(a.name)
     if info["agent_status"] == "working":
         sys.exit(f"{a.name} is still working; retire it after it settles")
-    started = time.time() - 5
+    # Only a file written after this moment is this agent's handoff: an older one may be another agent's in the same
+    # project (`orch retire a; orch retire b`), and taking it would close an agent that wrote none.
+    started = time.time()
     send_task(a.name, skill_command(info["agent"], "handoff"), before=info["state_change_seq"])
     subprocess.run(herdr_cmd("agent", "wait", a.name, "--timeout", str(a.timeout * 1000)), capture_output=True)
-    if agent_status(a.name) == "blocked":
+    status = agent_status(a.name)
+    if status == "working":
+        # /handoff writes the file first and goes on (commits, cleanup); a pane closed now loses that work.
+        sys.exit(f"{a.name} is still working {a.timeout} s after /handoff; it stays open, retire it after it settles")
+    if status == "blocked":
         # /handoff asks the user before touching global memory or permissions.
         print(f"{a.name} is waiting for the user during /handoff; it stays open:")
         print(herdr("agent", "read", a.name, "--source", "visible", "--lines", "40"))
@@ -394,7 +461,10 @@ def main():
     a = p.parse_args()
     global MACHINE
     MACHINE = a.machine
-    a.fn(a)
+    try:
+        a.fn(a)
+    except HerdrError as e:
+        sys.exit(str(e))
 
 
 if __name__ == "__main__":

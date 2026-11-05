@@ -707,6 +707,29 @@ def test_ctx_fails_when_the_screen_shows_no_context_usage(env):
     assert r.returncode != 0 and r.stdout == "" and "no context usage on blog's screen" in r.stderr
 
 
+def test_prompt_warns_when_the_agent_has_not_reacted_after_60_seconds(env):
+    # Takes the real 60 s: the agent's state never changes, so orch polls until its limit, then says where to look.
+    r = run(env, {"agent get": agent_state("idle", 4)}, "prompt", "fixer", "anyone there?")
+    assert r.returncode == 0, r.stderr
+    assert r.stdout == "fixer: task sent\n"
+    assert ("warning: fixer has not reacted to the task after 60 s; check `herdr agent read fixer`"
+            in r.stderr), r.stderr
+    gets = [c for c in calls(env) if c["args"][:2] == ["agent", "get"]]
+    assert len(gets) > 20  # polled the whole minute, every 0.5 s
+
+
+def test_retire_on_an_unknown_machine_says_so_without_a_traceback(env):
+    project = "/srv/agents/app"
+    resp = {"machine list": json.dumps([{"id": "c1", "label": "cloud", "target": "build-box"}]),
+            "agent get": [lifecycle_agent(env, "done", 3, project), lifecycle_agent(env, "done", 5, project)]}
+    r = run(env, resp, "--machine", "nosuch", "retire", "fixer")
+    assert r.returncode != 0 and r.stdout == ""
+    assert "Traceback" not in r.stderr, r.stderr
+    assert "nosuch" in r.stderr and "herdr machine list" in r.stderr, r.stderr
+    assert calls(env, "ssh") == []
+    assert "pane close" not in [" ".join(c["args"][2:4]) for c in calls(env)]
+
+
 def test_trust_on_a_machine_is_not_fooled_by_dot_dot(env):
     r = run(env, trust_responses(env), "--machine", "cloud", "dispatch", "--project",
             "/home/someone/code/../../../srv/other", "--name", "fixer", "--prompt", "x")
@@ -715,20 +738,24 @@ def test_trust_on_a_machine_is_not_fooled_by_dot_dot(env):
 
 
 @pytest.mark.parametrize("project,accepted,cwd", [
-    ("/home/someone/code/proj/../../../srv/other", False, "/home/srv/other"),
-    ("/home/someone/code/proj/../../other", False, "/home/someone/other"),
-    ("/home/someone/code/..", False, "/home/someone"),
+    # A '..' part is never trusted, and goes to herdr as typed: only the host knows whether it undoes a symlink.
+    ("/home/someone/code/proj/../../../srv/other", False, "/home/someone/code/proj/../../../srv/other"),
+    ("/home/someone/code/proj/../../other", False, "/home/someone/code/proj/../../other"),
+    ("/home/someone/code/..", False, "/home/someone/code/.."),
+    ("/home/someone/code/proj/..", False, "/home/someone/code/proj/.."),
+    ("/home/someone/x/../code/proj", False, "/home/someone/x/../code/proj"),
+    ("/srv/../home/someone/code/proj", False, "/srv/../home/someone/code/proj"),
+    # '.', doubled and trailing slashes are dropped before the check.
     ("/home/someone/code/.", False, "/home/someone/code"),
-    ("/home/someone/code/proj/..", False, "/home/someone/code"),
     ("/home/someone/code/./proj/", True, "/home/someone/code/proj"),
     ("/home/someone/code//proj", True, "/home/someone/code/proj"),
-    ("/home/someone/x/../code/proj", True, "/home/someone/code/proj"),
-    ("/srv/../home/someone/code/proj", True, "/home/someone/code/proj"),
 ])
-def test_trust_on_a_machine_judges_the_path_after_dot_segments_are_resolved(env, project, accepted, cwd):
+def test_trust_on_a_machine_never_trusts_dot_dot_and_drops_other_dot_parts(env, project, accepted, cwd):
     r = run(env, trust_responses(env), "--machine", "cloud", "dispatch", "--project", project, "--name", "fixer",
             "--prompt", "x")
     assert (r.returncode == 0) == accepted, r.stderr
+    if not accepted:
+        assert "by hand" in r.stderr
     assert (["agent", "send-keys"] in [c["args"][2:4] for c in calls(env)]) == accepted  # args start with --machine
     creates = [c["args"] for c in calls(env) if c["args"][2:4] in (["tab", "create"], ["workspace", "create"])]
     assert creates and all(a[a.index("--cwd") + 1] == cwd for a in creates), creates
@@ -740,3 +767,115 @@ def test_trust_on_this_machine_is_not_fooled_by_dot_dot(env):
     r = run(env, trust_responses(env), "dispatch", "--project", project, "--name", "fixer", "--prompt", "x")
     assert r.returncode != 0 and "by hand" in r.stderr
     assert "agent send-keys" not in herdr_verbs(env)
+
+
+# --- bug hunt: bugs found by a review pass, reproduced and fixed; each test states the correct behaviour ----------
+
+def test_collect_reads_a_screen_whose_first_line_is_json(env):
+    # An agent that printed JSON (a slack-dm poll, an API answer) has it at the top of its screen.
+    screen = '{"ts": "2000.1", "text": "1.A"}\n❯ task\n● Answered 1.A.\n✻ Baked for 1m · done\n❯\n'
+    resp = {"agent wait": {}, "agent get": agent_state("done", 9), "agent read": screen}
+    r = run(env, resp, "collect", "fixer", "--timeout", "30")
+    assert r.returncode == 0, r.stderr
+    assert "Answered 1.A." in r.stdout
+
+
+def failing_slack_dm(env):
+    (env["fake"] / "bin/slack-dm").unlink()
+    (env["fake"] / "bin/slack-dm").write_text("#!/bin/sh\ncat >/dev/null\necho 'chat.postMessage: channel_not_found' >&2\n"
+                                              "exit 1\n")
+    (env["fake"] / "bin/slack-dm").chmod(0o755)
+
+
+def test_collect_slack_failure_says_why_the_post_failed(env):
+    failing_slack_dm(env)
+    r = run(env, COLLECT_DONE, "collect", "blog", "--slack")
+    assert r.returncode != 0
+    assert "channel_not_found" in r.stderr and "Traceback" not in r.stderr
+
+
+def test_collect_slack_failure_still_prints_every_summary(env):
+    failing_slack_dm(env)
+    r = run(env, COLLECT_DONE, "collect", "alpha", "beta", "--slack")
+    assert r.returncode != 0
+    heads = [l for l in r.stdout.splitlines() if l.startswith("=== ")]
+    assert heads == ["=== alpha · done", "=== beta · done"], r.stdout
+
+
+def test_collect_with_one_unknown_agent_still_prints_the_others(env):
+    # herdr knows no agent "typo"; every other call goes to the recorder (moved, under its own name).
+    (env["fake"] / "recorder").mkdir()
+    herdr = env["fake"] / "bin/herdr"
+    herdr.rename(env["fake"] / "recorder/herdr")
+    herdr.write_text('#!/bin/bash\nif [[ "$1 $2 $3" == "agent get typo" ]]; then echo "no agent named typo" >&2; '
+                     f'exit 1; fi\nexec {env["fake"] / "recorder/herdr"} "$@"\n')
+    herdr.chmod(0o755)
+    r = run(env, COLLECT_DONE, "collect", "blog", "typo")
+    assert "=== blog · done" in r.stdout and "2. verified B" in r.stdout, (r.stdout, r.stderr)
+    assert "typo" in r.stderr
+
+
+def test_retire_does_not_take_a_handover_written_before_it_started(env):
+    # E.g. `orch retire a; orch retire b` for two agents in one project: b's /handoff writes nothing, a's file is 3 s old.
+    project = str(env["home"] / "code/proj")
+    fresh_handover(project, future=-3)
+    resp = {"agent get": [lifecycle_agent(env, "idle", 3, project), lifecycle_agent(env, "done", 5, project)]}
+    r = run(env, resp, "retire", "fixer")
+    assert r.returncode != 0 and "no new handoff" in r.stderr
+    assert "pane close" not in herdr_verbs(env)
+
+
+def test_retire_does_not_close_an_agent_that_is_still_working(env):
+    # /handoff writes the file first and goes on (commits, cleans up); the docs say retire only closes settled agents.
+    project = str(env["home"] / "code/proj")
+    fresh_handover(project)
+    resp = {"agent get": [lifecycle_agent(env, "done", 3, project), lifecycle_agent(env, "working", 4, project)]}
+    r = run(env, resp, "retire", "fixer", "--timeout", "1")
+    assert r.returncode != 0
+    assert "pane close" not in herdr_verbs(env)
+
+
+def test_dispatch_reports_why_the_agent_did_not_start(env):
+    project = str(env["home"] / "code/proj")
+    resp = dispatch_responses(env, {"workspaces": []}, **{
+        "agent start": {"rc": 1, "stdout": "claude: command not found"},
+        "agent get": {"rc": 1, "stdout": "no agent named fixer"}})
+    r = run(env, resp, "dispatch", "--project", project, "--name", "fixer", "--prompt", "x")
+    assert r.returncode != 0 and "claude: command not found" in r.stderr, r.stderr
+
+
+def test_dispatch_on_a_machine_finds_the_workspace_despite_a_trailing_slash(env):
+    project = "/home/someone/code/proj"
+    ws = {"workspaces": [{"workspace_id": "w5", "label": "proj", "worktree": {"checkout_path": project}}]}
+    r = run(env, dispatch_responses(env, ws), "--machine", "cloud", "dispatch", "--project", project + "/",
+            "--name", "fixer", "--prompt", "x")
+    assert r.returncode == 0, r.stderr
+    verbs = [" ".join(c["args"][2:4]) for c in calls(env)]
+    assert "tab create" in verbs and "workspace create" not in verbs
+
+
+# --- shell quoting: values that reach a shell, here or on the --machine host ---------------------------------------
+
+REMOTE_SHELL_SSH = textwrap.dedent("""\
+    #!/bin/sh
+    # Like the real ssh: the last argument is one command line for the remote user's login shell (here: sh).
+    for last; do :; done
+    exec sh -c "$last"
+""")
+
+
+@pytest.mark.parametrize("dirname", ["my proj", "it's $(cd; touch pwned)", "a;cd;touch pwned;b", "`cd;touch pwned`"])
+def test_retire_on_machine_finds_the_handover_of_a_project_with_shell_characters(env, dirname):
+    # The project path from herdr went into the ssh command line as is: a space split it into two find roots, and
+    # $(...), ; or backquotes in it ran on the remote host.
+    project = env["tmp"] / "srv" / dirname
+    f = fresh_handover(project)
+    (env["fake"] / "bin/ssh").write_text(REMOTE_SHELL_SSH)
+    resp = {"machine list": json.dumps([{"id": "c1", "label": "cloud", "target": "build-box"}]),
+            "agent get": [lifecycle_agent(env, "done", 3, str(project)),
+                          lifecycle_agent(env, "done", 5, str(project))]}
+    r = run(env, resp, "--machine", "cloud", "retire", "fixer")
+    assert not (env["home"] / "pwned").exists(), "the project path ran as a command on the remote host"
+    assert r.returncode == 0, r.stderr
+    assert f"handoff: {f}" in r.stdout
+    assert calls(env)[-1]["args"] == ["--machine", "cloud", "pane", "close", "w9:p1"]
