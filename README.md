@@ -57,7 +57,7 @@ The prefix `[Claude Code · billing]` says which agent wrote it and in which pro
 - Linux with bash and GNU coreutils (`date -d`, `timeout`).
 - python3 3.8 or newer, on the machine that runs `slack_dm.py` and for `orch`.
 - [Herdr](https://herdr.dev) for `orch` and `orch-tick`.
-- ssh and scp, only if `slack_dm.py` runs on another host.
+- ssh, only if `slack_dm.py` runs on another host.
 - To run the tests: Docker (as CI does), or python3 with pytest (see [Tests](#tests)).
 
 ## Install
@@ -158,7 +158,7 @@ should share the message numbers, let `slack_dm.py` run there:
 - On the host: python3, plus the token and `~/.config/slack-dm/config` with `SLACK_DM_USER` as above.
 
 Nothing is installed on the host: the wrapper sends `slack_dm.py` over ssh stdin on every call. State, log and the
-upload copies stay on the host; a file to upload goes there with scp first.
+upload copies stay on the host; a file to upload goes there over ssh first.
 
 ### slack-dm settings
 

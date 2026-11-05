@@ -886,3 +886,51 @@ def test_more_than_fifty_new_messages_are_all_delivered_over_several_polls(wrapp
     for _ in range(3):
         got += texts(call("poll").stdout)
     assert sorted(got, key=lambda t: int(t[1:])) == [f"m{i}" for i in range(1, 61)]
+
+
+# --- shell quoting on the ssh host: its login shell need not be bash ----------------------------------------------
+
+def use_remote_shell(tmp_path, shell):
+    """Replace the wrapper fixture's ssh with one that runs the remote command line in `shell`, as the host's login
+    shell would; it records its arguments like the original."""
+    ssh = tmp_path / "bin" / "ssh"
+    ssh.write_text("#!/bin/bash\n"
+                   'echo "$*" >> "$SSH_CALLS"\n'
+                   f'{shell} -c "${{@: -1}}"; rc=$?; cat >/dev/null; exit $rc\n')
+    ssh.chmod(0o755)
+
+
+@pytest.mark.parametrize("locale", ["C", "C.UTF-8"])
+def test_the_poller_name_survives_a_posix_login_shell_on_the_host(wrapper, slack, tmp_path, locale):
+    # The wrapper quoted the remote arguments with bash's printf %q. Without a UTF-8 locale (cron runs with none) %q
+    # writes "·" in "<--as> · <dir>" as $'\302\267', which only bash, ksh and zsh read; sh (dash) on the host took it
+    # as a literal "$Orchestrator \302\267 ...", so poll and watch from cron and from a terminal held different leases.
+    fake, _, call = wrapper
+    _, home = slack
+    use_remote_shell(tmp_path, "sh")
+    fake.history = [{"ts": "2000.1", "user": USER, "text": "1.A"}]
+    r = call("poll", LC_ALL=locale)
+    assert r.returncode == 0, r.stderr
+    assert texts(r.stdout) == ["1.A"]
+    assert json.loads((state_dir(home) / "state-C123.json").read_text())["poller"] == f"Orchestrator · {tmp_path.name}"
+
+
+@pytest.mark.parametrize("filename", ["my clip.png", "a;cd;touch pwned;b.png", "$(cd; touch pwned).png",
+                                      "`cd;touch pwned`.png", "it's.png"])
+def test_upload_of_a_file_with_shell_characters_in_its_name_over_ssh(wrapper, slack, tmp_path, filename):
+    # The copy went to the host with `scp FILE HOST:<dir>/<time>-<name>`. scp's original protocol (the default before
+    # OpenSSH 9.0, and `scp -O` since) hands that remote path to the host's login shell, so a space split it and
+    # $(...), ; or backquotes in a file name ran on the host. This scp does the same.
+    fake, _, call = wrapper
+    _, home = slack
+    (tmp_path / "bin" / "scp").write_text('#!/bin/bash\nsrc="${@: -2:1}"; dst="${@: -1}"; dst="${dst#*:}"\n'
+                                          'cd "$HOME" && sh -c "cat > $dst" < "$src"\n')
+    clip = tmp_path / "clips" / filename
+    clip.parent.mkdir()
+    clip.write_bytes(b"\x00clip\xff")
+    r = call("upload", str(clip), stdin="look")
+    assert not list(home.rglob("pwned")), "the file name ran as a command on the host"
+    assert r.returncode == 0, r.stderr
+    assert fake.uploads["F1"] == b"\x00clip\xff"
+    assert json.loads(fake.completed[0]["files"])[0]["title"].endswith("-" + filename)
+    assert not any((state_dir(home) / "uploads").iterdir())
