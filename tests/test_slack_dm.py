@@ -1049,3 +1049,21 @@ def test_upload_of_a_file_with_shell_characters_in_its_name_over_ssh(wrapper, sl
     assert fake.uploads["F1"] == b"\x00clip\xff"
     assert json.loads(fake.completed[0]["files"])[0]["title"].endswith("-" + filename)
     assert not any((state_dir(home) / "uploads").iterdir())
+
+
+def test_upload_whose_copy_to_the_host_breaks_sends_nothing(wrapper, slack, tmp_path):
+    # The connection drops while the file is on its way (here: after half of it). A half file must not be shared.
+    fake, _, call = wrapper
+    (tmp_path / "bin" / "ssh").write_text(
+        "#!/bin/bash\n"
+        'echo "$*" >> "$SSH_CALLS"\n'
+        'cmd="${@: -1}"\n'
+        'if [[ $cmd == "cat > "* ]]; then head -c 5 | bash -c "$cmd"; echo "Connection reset" >&2; exit 255; fi\n'
+        'if [[ " $* " == *" -n "* ]]; then exec bash -c "$cmd" </dev/null; fi\n'
+        'bash -c "$cmd"; rc=$?; cat >/dev/null; exit $rc\n')
+    video = tmp_path / "demo.mp4"
+    video.write_bytes(b"0123456789")
+    r = call("upload", str(video), stdin="demo")
+    assert r.returncode != 0 and "Connection reset" in r.stderr
+    assert fake.completed == [] and fake.uploads == {}
+    assert call("post", stdin="next").stdout.startswith("#1 ")  # no number was used up by the failed upload

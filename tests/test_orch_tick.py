@@ -83,3 +83,13 @@ def test_failed_delivery_exits_nonzero(tick):
     r, _, log = tick("midday", HERDR_RC="1")
     assert "FAILED" in log
     assert r.returncode != 0
+
+
+def test_a_tick_that_cannot_write_its_log_does_not_exit_0(tick, tmp_path):
+    # With the log unwritable the routine is not delivered at all; cron must not see that as a success.
+    state = tmp_path / "state"
+    state.mkdir()
+    (state / "tick.log").mkdir()  # opening tick.log for appending fails, as it would on a full or read-only disk
+    r, calls, _ = tick("midday", ORCH_STATE_DIR=str(state))
+    assert calls == []  # nothing reached herdr
+    assert r.returncode != 0, "routine silently not delivered, exit 0"

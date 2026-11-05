@@ -43,7 +43,7 @@ Expected result: everything passes, with one skipped test. No `xfail` is open at
 - `xfail`: known bugs, each with its reason in the `xfail` marker. Each one is `strict`: when the bug gets
   fixed, the test passes, and the run reports that as a failure. Then remove the marker. None is open.
 
-A clean run reads `164 passed, 1 skipped`.
+A clean run reads `166 passed, 1 skipped`.
 
 `test_two_agents_uploading_files_of_the_same_name_at_once_both_succeed` races two real uploads, so without the
 fix it guards (a random part in the upload copy's name) it fails most runs, not every run.
