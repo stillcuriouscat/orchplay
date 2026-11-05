@@ -1,0 +1,59 @@
+# Troubleshooting
+
+What the error messages mean and what to do. Each message is quoted as the scripts print it; `<...>` stands for the
+part that changes.
+
+## slack-dm
+
+Errors from `slack_dm.py` come from the machine that runs it: yours, or `SLACK_DM_HOST` when that is set. Settings
+named here are read on that machine.
+
+| Message | Cause and fix |
+|---|---|
+| `SLACK_DM_USER is not set: put the human's Slack member ID in <file> ...` | Add `SLACK_DM_USER=<your member ID>` to `~/.config/slack-dm/config` on the machine that runs `slack_dm.py` (see the README, "Store the token and your member ID"). |
+| `no Slack bot token: put it in <path> (chmod 600) or set SLACK_DM_TOKEN_CMD` | Store the `xoxb-…` token in that file, or set `SLACK_DM_TOKEN_CMD` to a command that prints it. |
+| `the Slack bot token is empty` | The token file, or the output of `SLACK_DM_TOKEN_CMD`, is empty. |
+| `SLACK_DM_TOKEN_CMD exited with <n>` | Run the command by hand to see why it fails. |
+| `SLACK_DM_TOKEN_CMD did not finish within 30 s` | The command waits for something, often a password manager asking for a passphrase. Unlock it, or use the token file. |
+| `chat.postMessage: not_in_channel`, `conversations.history: channel_not_found` | The bot is not in that channel. Invite it in Slack (`/invite @slack-dm`). |
+| `<method>: missing_scope` | The Slack app lacks a scope; compare it with the manifest in the README and reinstall the app. |
+| `<method>: invalid_auth` / `not_authed` | The token is wrong or was revoked. |
+| `<method>: ratelimited` | Slack's rate limit. Poll less often (`watch --interval`). |
+| `the bot is not in #<name>; ...` | `--channel '#name'` names a channel the bot is not a member of. `slack-dm channels` lists the ones it is in. |
+| `<name> is polling this channel; use another channel (...)` | Another `--as` identity polled this channel in the last 120 seconds. Give each agent its own channel. If that agent is gone, wait two minutes. |
+| `no such file: <path>` (exit code 2) | `upload` got a path that does not exist. |
+| `no message <ts> in <channel>` | `get` found no top-level message with that ts in that channel. |
+| `SLACK POLL FAILING x<n>: <error>` (from `watch`) | The 3rd failed poll in a row, then every 20th. The watch keeps trying; the error says why. |
+
+Over ssh (`SLACK_DM_HOST` set), `ssh` must work without a prompt: try
+`ssh -o BatchMode=yes <host> python3 --version`. A host key or password prompt makes every call fail.
+
+Where to look: `~/.local/state/slack-dm/dm.log` (on the machine that runs `slack_dm.py`) has one JSON line per
+message sent or received.
+
+## orch
+
+| Message | Cause and fix |
+|---|---|
+| `herdr <verb> failed: <herdr's message>` | Herdr refused the call. Run `herdr` by hand; is the Herdr server running, and with `--machine`, is that machine reachable? |
+| `give the task with --prompt or --prompt-file` | `dispatch` needs a task. |
+| `--project must be an absolute path on the target machine` | With `--machine`, `--project` is a path on that machine and is not resolved locally. |
+| `--model/--effort only map to claude flags; ...` | For Codex or omp, pass their own flags with `--agent-arg`. |
+| `agent start failed: <message>` | Herdr could not start the agent in the new pane: is the agent installed there? The pane stays open. |
+| `<name> asks to trust <dir>; answer it by hand in pane <pane>` | The project is outside `ORCH_TRUSTED_DIRS`, or the agent is not Claude Code. Answer the question in that pane, or add the directory to `ORCH_TRUSTED_DIRS`. |
+| `<name> is blocked at startup on something other than folder trust; ...` | The agent asks something at startup that orch does not answer. Look at it with `herdr pane read <pane>`. |
+| `no known way to run the <skill> skill in <kind>; ...` | `--load-handover` and `retire` work for Claude Code and omp only. |
+| `warning: <name> has not reacted to the task after 60 s; ...` | The task was typed but the agent's state did not change. Check the agent with `herdr agent read <name>`. |
+| `no context usage on <name>'s screen` | `ctx` did not find a context-usage line; the agent's status line may be off or have a new layout. |
+| `<name> is still working; retire it after it settles` | `retire` only closes settled agents. |
+| `<name> is waiting for the user during /handoff; it stays open:` (exit code 2) | `/handoff` asks a question; answer it in the pane, then retire again. |
+| `no new handoff file under <dir>/handoffs; <name> stays open` | Your `handoff` skill did not write `handoffs/HANDOVER_*.md` in the project. |
+
+Where to look: `~/.local/state/orchestrator/dispatch.jsonl` has one JSON line per dispatch.
+
+## orch-tick
+
+`orch-tick` prints nothing; it writes to `~/.local/state/orchestrator/tick.log` (or `$ORCH_STATE_DIR/tick.log`),
+one `tick=` line per run and then `delivered` or `FAILED` with herdr's output. A failed delivery also shows a
+desktop notification. Under cron, `PATH` is short: `orch-tick` adds `~/.local/bin` and `/usr/local/bin`, so install
+`herdr` in one of those or set `PATH` in the crontab.

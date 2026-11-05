@@ -1,0 +1,97 @@
+# Testing orchplay
+
+Every test is a black-box test: it runs a real entry point (`slack-dm/slack-dm`, `slack-dm/slack_dm.py` fed on
+stdin the way the wrapper feeds it, `orch/orch`, `orchestrator/bin/orch-tick`) and replaces only what is outside
+this repository with fakes. No test imports the scripts or calls their functions.
+
+## Running the tests
+
+With Docker (the same command CI runs):
+
+```bash
+make test
+```
+
+This builds `tests/Dockerfile` (Python 3.12 and pytest) and runs the suite as a non-root user with
+`--network none`, `--cap-drop=ALL`, `no-new-privileges`, a read-only root file system and `/tmp` as tmpfs. The
+checkout is mounted read-only, so a test that writes into the repository fails here.
+
+Without Docker, on Linux with bash, GNU coreutils and python3:
+
+```bash
+python3 -m pip install pytest==8.3.3
+python3 -m pytest -q -p no:cacheprovider tests
+```
+
+One test file or one test:
+
+```bash
+python3 -m pytest -q tests/test_orch.py
+python3 -m pytest -q tests/test_slack_dm.py -k watch
+```
+
+A full run takes about two minutes. The slowest parts are
+`test_a_token_command_that_hangs_fails_after_30_seconds`, which waits out the real 30-second limit, the `watch`
+tests, which run real background watchers for a few seconds each, and the orch tests, which poll the fake herdr
+the way orch polls the real one.
+
+Expected result: everything passes, with one skipped test and the `xfail`s listed below:
+
+- `skipped`: the Claude Code `grep` replay of the lost-replies case runs only when `SLACK_DM_TEST_CLAUDE_BIN`
+  names a claude binary; with `make test`, that binary must also be mounted into the container.
+- `xfail`: known bugs, each with its reason in the `xfail` marker. Each one is `strict`: when the bug gets
+  fixed, the test passes, and the run reports that as a failure. Then remove the marker.
+
+## What the fakes are
+
+| Test file | Entry point | Fakes |
+|---|---|---|
+| `tests/test_slack_dm.py` | `slack_dm.py` on stdin; the `slack-dm` wrapper | A local HTTP server that acts as the Slack Web API (`SLACK_DM_API` points at it); `ssh` that runs the remote command in a local `bash -c`; `scp` that copies locally |
+| `tests/test_orch.py` | `orch/orch` | A recorder installed as `herdr`, `ssh` and `slack-dm` on `PATH`; it logs each call to `calls.jsonl` and answers from `responses.json` |
+| `tests/test_orch_tick.py` | `orchestrator/bin/orch-tick` under `bash` | `herdr` and `notify-send` recorders in `~/.local/bin`, with `PATH=/usr/bin:/bin` as under cron |
+
+Every test gets its own `HOME` under pytest's `tmp_path`, so config files, state, logs and handoff files never
+touch your real ones. The orch tests also strip any `ORCH_*` and `XDG_*` variables from the environment they
+inherit.
+
+### The fake herdr (`tests/test_orch.py`)
+
+`responses.json` maps a herdr verb (the first two arguments after an optional `--machine LABEL`, e.g.
+`"agent get"`) to its answer:
+
+- a dict or list value is printed as `{"result": ...}`, like herdr's JSON output;
+- a string is printed as it is (screen text for `agent read` / `pane read`); with `--lines N`, only the last N
+  lines;
+- `{"rc": 1, "stdout": "..."}` prints that and exits with that code;
+- a list gives successive calls successive answers, and the last answer repeats. Most dispatch tests script
+  `agent get` this way, because orch polls it until `state_change_seq` changes.
+
+A verb with no entry answers `{"result": {}}`. The keys `ssh` and `slack-dm` work the same way for those commands.
+
+### The fake Slack (`tests/test_slack_dm.py`)
+
+`FakeSlack` records what the scripts send (`posts`, `post_params`, `uploads`, `completed`, `opened`, `auth`) and
+serves what a test sets: `history` (the messages `conversations.history` returns), `channels`, `fail_next` (the
+next `chat.postMessage` fails with `channel_not_found`) and `history_error`. By default `history` returns every
+message, whatever `oldest` and `limit` say. Set `history_paged = True` to get what the Slack docs describe: the
+newest `limit` messages after `oldest`, newest first.
+
+## Writing a new test
+
+1. Drive the CLI the way a user or an agent does: through `run(...)`, `call(...)` or `tick(...)`, never by
+   importing the script.
+2. Assert on what the user sees: exit code, stdout and stderr, what reached the fake (Slack messages, herdr calls,
+   notifications) and files the tool is documented to write (`dm.log`, `dispatch.jsonl`, `tick.log`).
+3. Check that the test fails without the behaviour it guards: break that line of the script on purpose (delete
+   the check, swap a flag), run the test and see it fail, then restore the line. A test that still passes when the
+   behaviour is removed guards nothing.
+4. Found a bug? Do not fix it in the same change. Add a test for the correct behaviour, mark it
+   `@pytest.mark.xfail(strict=True, reason="bug: ...")`, and report it.
+
+Use placeholders in test data: member IDs like `UHUMAN1`, hosts like `testhost` or `build-box`, `example.slack.com`
+for links. No real names, IDs, tokens, host names or addresses.
+
+## Manual check in real Herdr
+
+The fakes answer the way Herdr answered when the tests were written, so a change to `dispatch`, `prompt`,
+`collect` or `retire` also needs one run in real Herdr; the README's [Tests](../README.md#tests) section says how.

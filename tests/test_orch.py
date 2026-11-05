@@ -528,3 +528,189 @@ def test_load_handover_running_as_a_background_agent_is_waited_out(env):
     prompts = sent_prompts(env)
     assert prompts[0] == "/load-handover" and prompts[-1].startswith("task")
     assert len([c for c in calls(env) if c["args"][:2] == ["agent", "read"]]) >= 3
+
+
+# --- gaps: status output, dispatch input checks, startup failures, --machine everywhere ------------------------------
+
+def test_status_json_gives_every_field_in_the_same_order_as_the_table(env):
+    # The orchestrator agent parses `status --json`; a renamed key or a lost sort breaks its sweep silently.
+    agents = {"agents": [
+        {"pane_id": "w1:p1", "agent": "claude", "agent_status": "idle", "workspace_id": "w1"},
+        {"pane_id": "w2:p1", "agent": "omp", "agent_status": "blocked", "workspace_id": "w2", "name": "fixer",
+         "terminal_title_stripped": "needs approval"},
+    ]}
+    r = run(env, {"workspace list": WORKSPACES, "agent list": agents}, "status", "--json")
+    assert r.returncode == 0, r.stderr
+    assert json.loads(r.stdout) == [
+        {"status": "blocked", "pane": "w2:p1", "name": "fixer", "kind": "omp", "workspace": "w2",
+         "title": "needs approval"},
+        {"status": "idle", "pane": "w1:p1", "name": "-", "kind": "claude", "workspace": "proj-ws", "title": ""},
+    ]
+
+
+def test_status_orders_blocked_working_done_idle_then_anything_else(env):
+    order = ["idle", "something-new", "done", "working", "unknown", "blocked"]
+    agents = {"agents": [{"pane_id": f"w1:p{i}", "agent": "claude", "agent_status": s, "workspace_id": "w1"}
+                         for i, s in enumerate(order)]}
+    r = run(env, {"workspace list": WORKSPACES, "agent list": agents}, "status", "--json")
+    assert r.returncode == 0, r.stderr
+    assert [row["status"] for row in json.loads(r.stdout)] == [
+        "blocked", "working", "done", "idle", "unknown", "something-new"]
+
+
+def test_a_failing_herdr_call_stops_orch_with_herdrs_message(env):
+    r = run(env, {"workspace list": {"rc": 1, "stdout": "cannot reach the herdr server"}}, "status")
+    assert r.returncode != 0 and r.stdout == ""
+    assert "herdr workspace list failed: cannot reach the herdr server" in r.stderr
+
+
+def test_dispatch_sends_the_task_from_a_prompt_file(env):
+    project = str(env["home"] / "code/proj")
+    task = env["tmp"] / "task.md"
+    task.write_text("Fix the login test.\n\nDetails: it fails on names with an apostrophe (') and on $HOME.\n")
+    r = run(env, dispatch_responses(env, {"workspaces": []}), "dispatch", "--project", project, "--name", "fixer",
+            "--prompt-file", str(task), "--no-footer")
+    assert r.returncode == 0, r.stderr
+    assert sent_prompts(env) == [task.read_text()]
+    log = json.loads((env["home"] / ".local/state/orchestrator/dispatch.jsonl").read_text().splitlines()[-1])
+    assert log["task"] == "Fix the login test."
+
+
+def test_dispatch_without_a_task_fails_before_opening_anything(env):
+    project = str(env["home"] / "code/proj")
+    r = run(env, dispatch_responses(env, {"workspaces": []}), "dispatch", "--project", project, "--name", "fixer")
+    assert r.returncode != 0 and "--prompt or --prompt-file" in r.stderr
+    assert calls(env) == []
+
+
+def test_dispatch_on_a_machine_refuses_a_relative_project_before_opening_anything(env):
+    r = run(env, dispatch_responses(env, {"workspaces": []}), "--machine", "cloud", "dispatch", "--project",
+            "code/proj", "--name", "fixer", "--prompt", "x")
+    assert r.returncode != 0 and "absolute path" in r.stderr
+    assert calls(env) == []
+
+
+def test_dispatch_normalizes_the_project_path_and_finds_its_workspace(env):
+    # "~/code/../code/proj/" and the workspace's absolute checkout path are the same project; a second workspace for
+    # it would split its agents.
+    project = str(env["home"] / "code/proj")
+    ws = {"workspaces": [{"workspace_id": "w5", "label": "proj", "worktree": {"checkout_path": project}}]}
+    r = run(env, dispatch_responses(env, ws), "dispatch", "--project", "~/code/../code/proj/", "--name", "fixer",
+            "--prompt", "x")
+    assert r.returncode == 0, r.stderr
+    tab = next(c for c in calls(env) if c["args"][:2] == ["tab", "create"])
+    assert tab["args"][tab["args"].index("--workspace") + 1] == "w5"
+    assert tab["args"][tab["args"].index("--cwd") + 1] == project
+    log = json.loads((env["home"] / ".local/state/orchestrator/dispatch.jsonl").read_text().splitlines()[-1])
+    assert log["project"] == project
+
+
+def test_dispatch_finds_the_workspace_of_a_pane_already_in_the_project(env):
+    project = str(env["home"] / "code/proj")
+    resp = dispatch_responses(env, {"workspaces": [{"workspace_id": "w3", "label": "misc"}]})
+    resp["pane list"] = {"panes": [{"pane_id": "w2:p1", "workspace_id": "w2", "cwd": "/elsewhere"},
+                                   {"pane_id": "w7:p1", "workspace_id": "w7", "cwd": project}]}
+    r = run(env, resp, "dispatch", "--project", project, "--name", "fixer", "--prompt", "x")
+    assert r.returncode == 0, r.stderr
+    verbs = herdr_verbs(env)
+    assert "tab create" in verbs and "workspace create" not in verbs
+    tab = next(c for c in calls(env) if c["args"][:2] == ["tab", "create"])
+    assert tab["args"][tab["args"].index("--workspace") + 1] == "w7"
+
+
+def test_dispatch_stops_when_the_agent_does_not_start(env):
+    project = str(env["home"] / "code/proj")
+    resp = dispatch_responses(env, {"workspaces": []}, **{
+        "agent start": {"rc": 1, "stdout": "claude: command not found"}, "agent get": agent_state("unknown", 1)})
+    r = run(env, resp, "dispatch", "--project", project, "--name", "fixer", "--prompt", "x")
+    assert r.returncode != 0 and "agent start failed: claude: command not found" in r.stderr
+    assert "agent prompt" not in herdr_verbs(env) and "agent send-keys" not in herdr_verbs(env)
+    assert not (env["home"] / ".local/state/orchestrator/dispatch.jsonl").exists()
+
+
+def test_dispatch_never_answers_a_startup_question_other_than_folder_trust(env):
+    # Pressing down+enter on an arbitrary prompt would approve whatever it asks, inside a trusted project too.
+    project = str(env["home"] / "code/proj")
+    resp = trust_responses(env)
+    resp["pane read"] = "Allow Bash(rm -rf build)?\n❯ 1. Yes\n  2. No\n"
+    r = run(env, resp, "dispatch", "--project", project, "--name", "fixer", "--prompt", "x")
+    assert r.returncode != 0 and "something other than folder trust" in r.stderr
+    assert "agent send-keys" not in herdr_verbs(env) and "agent prompt" not in herdr_verbs(env)
+
+
+def test_dispatch_answers_folder_trust_only_for_claude(env):
+    # The keys that accept Claude's trust question mean something else in another agent.
+    project = str(env["home"] / "code/proj")
+    r = run(env, trust_responses(env), "dispatch", "--project", project, "--name", "helper", "--kind", "omp",
+            "--prompt", "x")
+    assert r.returncode != 0 and "by hand" in r.stderr
+    assert "agent send-keys" not in herdr_verbs(env) and "agent prompt" not in herdr_verbs(env)
+
+
+def test_dispatch_load_handover_for_codex_stops_before_sending_anything(env):
+    project = str(env["home"] / "code/proj")
+    resp = dispatch_responses(env, {"workspaces": []})
+    # Never read when dispatch stops in time; scripted so that a dispatch that goes on finishes quickly instead.
+    resp["agent get"] = [agent_state("idle", 1), agent_state("working", 2), agent_state("idle", 3),
+                         agent_state("idle", 3), agent_state("idle", 3), agent_state("working", 4)]
+    r = run(env, resp, "dispatch", "--project", project, "--name", "cx", "--kind", "codex", "--prompt", "x",
+            "--load-handover")
+    assert r.returncode != 0 and "no known way to run the load-handover skill in codex" in r.stderr
+    assert "agent prompt" not in herdr_verbs(env)
+
+
+def test_dispatch_on_a_machine_runs_every_herdr_call_there_and_logs_it(env):
+    # agent start and agent wait are run apart from the other herdr calls; one without --machine would start the
+    # agent on this machine instead.
+    resp = dispatch_responses(env, {"workspaces": []})
+    resp["agent get"] = [agent_state("idle", 1), agent_state("working", 2), agent_state("done", 3),
+                         agent_state("working", 4)]
+    r = run(env, resp, "--machine", "cloud", "dispatch", "--project", "/home/someone/code/proj", "--name", "fixer",
+            "--prompt", "first line\nsecond line", "--load-handover")
+    assert r.returncode == 0, r.stderr
+    verbs = [" ".join(c["args"][2:4]) for c in calls(env)]
+    assert "agent start" in verbs and "agent wait" in verbs
+    assert all(c["args"][:2] == ["--machine", "cloud"] for c in calls(env)), [c["args"] for c in calls(env)]
+    log = json.loads((env["home"] / ".local/state/orchestrator/dispatch.jsonl").read_text().splitlines()[-1])
+    assert (log["machine"], log["project"], log["task"]) == ("cloud", "/home/someone/code/proj", "first line")
+
+
+def test_collect_on_a_machine_waits_and_reads_there(env):
+    r = run(env, COLLECT_DONE, "--machine", "cloud", "collect", "blog")
+    assert r.returncode == 0 and "2. verified B" in r.stdout, r.stderr
+    assert {" ".join(c["args"][2:4]) for c in calls(env)} >= {"agent wait", "agent read"}
+    assert all(c["args"][:2] == ["--machine", "cloud"] for c in calls(env))
+
+
+def test_collect_prints_every_agent_in_the_order_given(env):
+    r = run(env, COLLECT_DONE, "collect", "alpha", "beta", "gamma", "--lines", "2")
+    assert r.returncode == 0, r.stderr
+    heads = [l for l in r.stdout.splitlines() if l.startswith("=== ")]
+    assert heads == ["=== alpha · done", "=== beta · done", "=== gamma · done"]
+    waited = {c["args"][2] for c in calls(env) if c["args"][:2] == ["agent", "wait"]}
+    assert waited == {"alpha", "beta", "gamma"}
+    body = r.stdout.split("=== beta")[0].splitlines()[1:]
+    assert [l for l in body if l] == ["  2. verified B", "✻ Brewed for 3m 5s · done 10:12 a.m."]  # --lines 2
+
+
+def test_collect_fails_when_the_slack_post_fails(env):
+    # The orchestrator reports through collect --slack; a lost report must not look like a sent one.
+    (env["fake"] / "bin/slack-dm").unlink()
+    (env["fake"] / "bin/slack-dm").write_text("#!/bin/sh\necho 'channel_not_found' >&2\nexit 1\n")
+    (env["fake"] / "bin/slack-dm").chmod(0o755)
+    r = run(env, COLLECT_DONE, "collect", "blog", "--slack")
+    assert r.returncode != 0
+
+
+def test_ctx_fails_when_the_screen_shows_no_context_usage(env):
+    r = run(env, {"agent read": "❯\n  some other status line\n"}, "ctx", "blog")
+    assert r.returncode != 0 and r.stdout == "" and "no context usage on blog's screen" in r.stderr
+
+
+@pytest.mark.xfail(strict=True, reason="bug: on --machine the project path is not normalized, so '..' after a "
+                                       "trusted directory passes the ORCH_TRUSTED_DIRS check")
+def test_trust_on_a_machine_is_not_fooled_by_dot_dot(env):
+    r = run(env, trust_responses(env), "--machine", "cloud", "dispatch", "--project",
+            "/home/someone/code/../../../srv/other", "--name", "fixer", "--prompt", "x")
+    assert r.returncode != 0 and "by hand" in r.stderr
+    assert "agent send-keys" not in herdr_verbs(env)

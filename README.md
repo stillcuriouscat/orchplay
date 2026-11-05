@@ -58,7 +58,7 @@ The prefix `[Claude Code · billing]` says which agent wrote it and in which pro
 - python3 3.8 or newer, on the machine that runs `slack_dm.py` and for `orch`.
 - [Herdr](https://herdr.dev) for `orch` and `orch-tick`.
 - ssh and scp, only if `slack_dm.py` runs on another host.
-- Docker, to run the tests.
+- To run the tests: Docker (as CI does), or python3 with pytest (see [Tests](#tests)).
 
 ## Install
 
@@ -164,6 +164,7 @@ upload copies stay on the host; a file to upload goes there with scp first.
 
 Each setting is an environment variable or a `NAME=value` line in `~/.config/slack-dm/config` (another file:
 `SLACK_DM_CONFIG`). The environment wins. Lines starting with `#` are comments; quotes around a value are optional.
+The default paths follow `XDG_CONFIG_HOME` and `XDG_STATE_HOME` when those are set.
 
 | Setting | Default | Read on | Meaning |
 |---|---|---|---|
@@ -180,7 +181,8 @@ Each setting is an environment variable or a `NAME=value` line in `~/.config/sla
 
 ## Set up the orchestrator
 
-1. Install Herdr and work inside it.
+1. Install Herdr and work inside it. Check that orch reaches it: `~/.claude/skills/orch/orch status` lists the
+   agents Herdr runs (an empty list is fine; `herdr ... failed` means it does not).
 2. Give the orchestrator a home and its guide:
    ```bash
    mkdir -p ~/code/orchestrator
@@ -231,13 +233,17 @@ $S watch --once --until '21:30'           # print the first replies like poll an
 $S --channel C get <ts>                   # one message as JSON: who wrote it, text, permalink (read-only)
 
 O=~/.claude/skills/orch/orch
-$O status
+$O status                                 # every agent, blocked ones first; --json for a script
 $O dispatch --project ~/code/app --name app-fix --prompt "Fix the failing login test"
+$O dispatch --project ~/code/app --name app-docs --kind codex --prompt-file task.md
 $O prompt app-fix "Also add a regression test"
 $O collect app-fix --slack
 $O ctx app-fix                            # context usage in percent
 $O retire app-fix
+$O --machine build-box status             # the same on a saved Herdr machine (`herdr machine list`)
 ```
+
+When a command fails, [docs/troubleshooting.md](docs/troubleshooting.md) explains its error message.
 
 ## How slack-dm works
 
@@ -267,14 +273,22 @@ $O retire app-fix
 ## Tests
 
 ```bash
-make test
+make test                                           # in Docker, as CI does
+```
+
+Without Docker (Linux, bash, GNU coreutils, python3):
+
+```bash
+python3 -m pip install pytest==8.3.3
+python3 -m pytest -q -p no:cacheprovider tests      # about two minutes
 ```
 
 All tests are black-box tests through the command-line entry points, with a fake Slack API (a local HTTP server),
 fake `ssh`/`scp`, and fake `herdr`, `notify-send` and `slack-dm` commands. They run in a Docker sandbox: non-root,
 `--network none`, `--cap-drop=ALL`, `no-new-privileges`, read-only, with `/tmp` as tmpfs. CI runs the same command.
 One test replays the lost-replies case with the `grep` of Claude Code's shell; it runs only when
-`SLACK_DM_TEST_CLAUDE_BIN` names a claude binary mounted into the container.
+`SLACK_DM_TEST_CLAUDE_BIN` names a claude binary mounted into the container. Tests marked `xfail` are known bugs,
+each with its reason. [docs/testing.md](docs/testing.md) describes the fakes and how to write a new test.
 
 After changing `dispatch`, `prompt`, `collect` or `retire`, also try them once in real Herdr: dispatch an agent that
 answers with one line in a scratch project (not a real one: `/handoff` writes the project's files), `collect` its
