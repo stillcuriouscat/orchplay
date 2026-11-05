@@ -1027,3 +1027,15 @@ def test_upload_of_a_file_with_shell_characters_in_its_name_over_ssh(wrapper, sl
     assert fake.uploads["F1"] == b"\x00clip\xff"
     assert json.loads(fake.completed[0]["files"])[0]["title"].endswith("-" + filename)
     assert not any((state_dir(home) / "uploads").iterdir())
+
+
+@pytest.mark.parametrize("args", [("post", "--channel", "C999"), ("poll", "--as", "Codex"), ("channels", "extra"),
+                                  ("upload", "FILE", "--channel", "C999")])
+def test_an_option_after_the_command_is_refused_not_ignored(wrapper, tmp_path, args):
+    # `post --channel C999` used to post to the default channel: the option after the command was dropped unread.
+    fake, _, call = wrapper
+    (tmp_path / "FILE").write_bytes(b"x")
+    r = call(*args, stdin="hello", host=None)
+    assert r.returncode == 2, r.stdout
+    assert "go before the command" in r.stderr
+    assert fake.posts == [] and fake.completed == [] and fake.history == []

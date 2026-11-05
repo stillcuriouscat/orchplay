@@ -131,8 +131,16 @@ announce() {
   fi
 }
 
+# Options go before the command. One after it (`post --channel C`) used to be ignored, and the message went to the
+# default channel instead: refuse it.
+extra() {
+  echo "unexpected argument after $1: $2 (options such as --channel and --as go before the command)" >&2
+  exit 2
+}
+
 case ${1:-} in
   post)
+    [[ $# -eq 1 ]] || extra post "$2"
     text="[$WHO] $(cat)"
     helper post "$(printf '%s' "$text" | base64 | tr -d '\n')"
     ;;
@@ -140,6 +148,7 @@ case ${1:-} in
     # slack_dm.py only shares (and then deletes) files in its own upload directory, so a copy goes there first;
     # the script itself travels on ssh stdin, so a remote copy goes over ssh stdin too. The message text is read before
     # anything runs ssh: an ssh that reads the pipe to its end would swallow it (2026-11-04, 3 messages lost).
+    [[ $# -le 2 ]] || extra "upload FILE" "$3"
     file=${2:-}
     [[ -f $file ]] || { echo "no such file: $file" >&2; exit 2; }
     text="[$WHO] $(cat)"
@@ -157,10 +166,12 @@ case ${1:-} in
     helper upload "$name" "$(printf '%s' "$text" | base64 | tr -d '\n')"
     ;;
   poll)
+    [[ $# -eq 1 ]] || extra poll "$2"
     out=$(helper peek)
     deliver "$out" || true
     ;;
   channels)
+    [[ $# -eq 1 ]] || extra channels "$2"
     helper channels
     ;;
   get)
