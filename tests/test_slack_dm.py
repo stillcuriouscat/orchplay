@@ -936,9 +936,6 @@ def test_more_than_fifty_new_messages_are_all_delivered_over_several_polls(wrapp
 
 # --- bug hunt: each xfail below is a reproduced bug; the test states the correct behaviour ---------------------------
 
-@pytest.mark.xfail(strict=True, reason="bug: the upload copy is named <epoch second>-<basename> in one directory for "
-                                       "all channels, so two uploads of files with the same name in the same second "
-                                       "overwrite each other's copy; one fails (or shares the other's file)")
 def test_two_agents_uploading_files_of_the_same_name_at_once_both_succeed(wrapper, slack, tmp_path):
     # Two agents, each on its own channel as the docs advise, both upload their demo.png in the same second. `date` is
     # pinned to one second and the token command is slow, so both copies are in place before either is read.

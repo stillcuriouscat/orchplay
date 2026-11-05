@@ -144,7 +144,9 @@ case ${1:-} in
     [[ -f $file ]] || { echo "no such file: $file" >&2; exit 2; }
     text="[$WHO] $(cat)"
     dir=$(helper upload-dir)
-    name="$(date +%s)-$(basename "$file")"
+    # The directory is shared by every channel and agent on that host: a random part keeps two uploads of the same
+    # file name in the same second (two agents' demo.png) from writing, sharing or deleting each other's copy.
+    name="$(date +%s)-$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')-$(basename "$file")"
     if [[ -z $HOST ]]; then
       cp "$file" "$dir/$name"
     else

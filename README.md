@@ -268,7 +268,8 @@ When a command fails, [docs/troubleshooting.md](docs/troubleshooting.md) explain
   that, because two pollers would take each other's messages.
 - **Uploads** use Slack's external upload flow (`files.getUploadURLExternal`, then `files.completeUploadExternal`),
   with the text as the file's message. `slack_dm.py` only takes files from its own upload directory and deletes that
-  copy afterwards; your original file stays.
+  copy afterwards, also when the upload fails; your original file stays. Each copy has a random part in its name, so
+  agents uploading files of the same name at once do not collide.
 
 ## Tests
 
