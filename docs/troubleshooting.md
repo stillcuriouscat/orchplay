@@ -48,6 +48,7 @@ message sent or received.
 | `<name> is still working; retire it after it settles` | `retire` only closes settled agents. |
 | `<name> is waiting for the user during /handoff; it stays open:` (exit code 2) | `/handoff` asks a question; answer it in the pane, then retire again. |
 | `no new handoff file under <dir>/handoffs; <name> stays open` | Your `handoff` skill did not write `handoffs/HANDOVER_*.md` in the project. |
+| `no saved Herdr machine '<label>'; ...` | `retire --machine` could not find that label or id in `herdr machine list`, so it cannot check the handoff file over ssh. The agent stays open; retire again with a label from that list. |
 
 Where to look: `~/.local/state/orchestrator/dispatch.jsonl` has one JSON line per dispatch.
 

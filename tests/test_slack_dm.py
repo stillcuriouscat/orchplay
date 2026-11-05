@@ -30,6 +30,8 @@ class FakeSlack:
         # messages after `oldest`, newest first.
         self.history_paged = False
         self.http_status = 200  # the HTTP status of every API answer; Slack answers a rate limit with 429
+        # 0: users.conversations returns every channel at once. N: N per page, with a next_cursor, as Slack does.
+        self.channels_page_size, self.channel_cursors = 0, []
         self.lock = threading.Lock()
         fake = self
 
@@ -63,7 +65,12 @@ class FakeSlack:
                         fake.opened.append(params["users"])
                         out = {"ok": True, "channel": {"id": "D0DM"}}
                     elif method == "users.conversations":
-                        out = {"ok": True, "channels": fake.channels, "response_metadata": {"next_cursor": ""}}
+                        fake.channel_cursors.append(params.get("cursor", ""))
+                        size = fake.channels_page_size or len(fake.channels) or 1
+                        start = int(params["cursor"].removeprefix("page-")) if params.get("cursor") else 0
+                        nxt = f"page-{start + size}" if start + size < len(fake.channels) else ""
+                        out = {"ok": True, "channels": fake.channels[start:start + size],
+                               "response_metadata": {"next_cursor": nxt}}
                     elif method == "files.getUploadURLExternal":
                         out = {"ok": True, "file_id": "F1", "upload_url": fake.url.replace("/api/", "/upload/F1"),
                                "length": params["length"], "filename": params["filename"]}
@@ -874,6 +881,44 @@ def test_watch_announces_a_new_message_at_once_and_repeats_only_when_the_reminde
     time.sleep(1.5)
     out = kill(watcher).splitlines()
     assert [l.split(" (")[0] for l in out] == ["SLACK UNREAD 1", "SLACK UNREAD 2"], out
+
+
+@pytest.mark.parametrize("source", ["file", "command"])
+def test_an_empty_token_is_refused_before_anything_reaches_slack(slack, source):
+    fake, home = slack
+    if source == "file":
+        (home / ".config/slack-dm/token").write_text("  \n")
+        env = {}
+    else:
+        env = {"SLACK_DM_TOKEN_CMD": "printf '\\n'"}
+    r = post(slack, "x", env=env)
+    assert r.returncode != 0 and r.stdout == ""
+    assert "the Slack bot token is empty" in r.stderr, r.stderr
+    assert fake.auth == [] and fake.posts == []
+
+
+def test_channels_and_channel_names_follow_every_page(slack):
+    # users.conversations returns at most `limit` channels and a next_cursor; a bot in many channels needs every page.
+    fake, _ = slack
+    fake.channels = [{"id": f"C{i:03d}", "name": f"proj-{i}"} for i in range(1, 6)]
+    fake.channels_page_size = 2
+    listed = run(slack, "channels", channel="-")
+    assert listed.returncode == 0, listed.stderr
+    assert [json.loads(l)["id"] for l in listed.stdout.splitlines()] == ["C001", "C002", "C003", "C004", "C005"]
+    assert fake.channel_cursors == ["", "page-2", "page-4"]
+    assert post(slack, "x", channel="#proj-5").returncode == 0  # a channel on the last page
+    assert fake.post_params[-1]["channel"] == "C005"
+
+
+def test_watch_refuses_an_unknown_option_before_polling(wrapper, tmp_path):
+    # "--untill" for "--until" must not start a watch that never ends; --until in the past makes a watch that
+    # ignored the typo end at once with exit 0 instead.
+    fake, _, call = wrapper
+    fake.history = [{"ts": "2000.1", "user": USER, "text": "unread"}]
+    r = call("watch", "--until", "1 minute ago", "--untill", "20:45")
+    assert r.returncode == 2 and r.stdout == "", r.stdout
+    assert "unknown option --untill" in r.stderr
+    assert ssh_calls(tmp_path) == [] and fake.auth == []
 
 
 @pytest.mark.xfail(strict=True, reason="suspected bug: peek asks conversations.history for limit=50 after the read "
