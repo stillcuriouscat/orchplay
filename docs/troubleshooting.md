@@ -16,6 +16,7 @@ named here are read on that machine.
 | `SLACK_DM_TOKEN_CMD exited with <n>` | Run the command by hand to see why it fails. |
 | `SLACK_DM_TOKEN_CMD did not finish within 30 s` | The command waits for something, often a password manager asking for a passphrase. Unlock it, or use the token file. |
 | `chat.postMessage: not_in_channel`, `conversations.history: channel_not_found` | The bot is not in that channel. Invite it in Slack (`/invite @slack-dm`). |
+| `<Slack's error>` then `#<n> may have been posted; the next message is #<n+1>` | Slack's answer to a post or upload did not arrive (timeout, dropped connection, a 5xx). Slack may have posted it, so its number is not given out again. Look in the channel before resending. |
 | `<method>: missing_scope` | The Slack app lacks a scope; compare it with the manifest in the README and reinstall the app. |
 | `<method>: invalid_auth` / `not_authed` | The token is wrong or was revoked. |
 | `<method>: ratelimited` | Slack's rate limit (HTTP 429). Poll less often (`watch --interval`). |

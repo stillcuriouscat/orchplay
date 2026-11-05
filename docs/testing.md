@@ -43,7 +43,10 @@ Expected result: everything passes, with one skipped test. No `xfail` is open at
 - `xfail`: known bugs, each with its reason in the `xfail` marker. Each one is `strict`: when the bug gets
   fixed, the test passes, and the run reports that as a failure. Then remove the marker. None is open.
 
-A clean run reads `166 passed, 1 skipped`.
+A clean run reads `COUNT`.
+
+`test_a_post_slack_took_but_answered_too_late_keeps_its_number` waits out slack_dm.py's real 30-second limit on
+a Slack answer.
 
 `test_two_agents_uploading_files_of_the_same_name_at_once_both_succeed` races two real uploads, so without the
 fix it guards (a random part in the upload copy's name) it fails most runs, not every run.
@@ -53,7 +56,7 @@ fix it guards (a random part in the upload copy's name) it fails most runs, not 
 | Test file | Entry point | Fakes |
 |---|---|---|
 | `tests/test_slack_dm.py` | `slack_dm.py` on stdin; the `slack-dm` wrapper | A local HTTP server that acts as the Slack Web API (`SLACK_DM_API` points at it); `ssh` that runs the remote command in a local `bash -c` (or `sh -c`, for a host whose login shell is not bash); `scp` that copies locally, or through a shell like scp's original protocol (the wrapper no longer calls it) |
-| `tests/test_orch.py` | `orch/orch` | A recorder installed as `herdr`, `ssh` and `slack-dm` on `PATH`; it logs each call to `calls.jsonl` and answers from `responses.json` |
+| `tests/test_orch.py` | `orch/orch` | A recorder installed as `herdr`, `ssh` and `slack-dm` on `PATH`; it logs each call to `calls.jsonl` and answers from `responses.json`. For two orch runs at once, a herdr that keeps state instead (`STATEFUL_HERDR`) |
 | `tests/test_orch_tick.py` | `orchestrator/bin/orch-tick` under `bash` | `herdr` and `notify-send` recorders in `~/.local/bin`, with `PATH=/usr/bin:/bin` as under cron |
 
 Every test gets its own `HOME` under pytest's `tmp_path`, so config files, state, logs and handoff files never
@@ -74,12 +77,19 @@ inherit.
 
 A verb with no entry answers `{"result": {}}`. The keys `ssh` and `slack-dm` work the same way for those commands.
 
+The recorder keeps no state, so two orch processes cannot see each other through it. The `herd` fixture installs
+`STATEFUL_HERDR` as `herdr` instead: it keeps workspaces, panes and agents in `herd.json` (what one run creates, the
+other sees), can take its time over a verb (`"delay": {"workspace create": 1}`, so that two runs overlap there), moves
+an agent's `state_change_seq` on at `agent prompt` and then shows its `after_prompt` screen. It logs to `calls.jsonl`
+like the recorder. `run_at_once` starts several orch processes together.
+
 ### The fake Slack (`tests/test_slack_dm.py`)
 
 `FakeSlack` records what the scripts send (`posts`, `post_params`, `uploads`, `completed`, `opened`, `auth`) and
 serves what a test sets: `history` (the messages `conversations.history` returns), `channels`, `fail_next` (the
-next `chat.postMessage` fails with `channel_not_found`), `history_error` and `http_status` (the HTTP status of
-every answer, 200 by default; 429 answers like Slack's rate limit). By default `history` returns every
+next `chat.postMessage` fails with `channel_not_found`), `history_error`, `http_status` (the HTTP status of
+every answer, 200 by default; 429 answers like Slack's rate limit) and `post_delay` (seconds `chat.postMessage`
+waits before it answers, after it has taken the post: Slack posted it, but the answer comes late). By default `history` returns every
 message, whatever `oldest` and `limit` say. Set `history_paged = True` to get what the Slack docs describe: pages of
 the newest `limit` messages after `oldest`, newest first, with `has_more` and `response_metadata.next_cursor`.
 `users.conversations` returns every channel in `channels` at once; set

@@ -879,3 +879,141 @@ def test_retire_on_machine_finds_the_handover_of_a_project_with_shell_characters
     assert r.returncode == 0, r.stderr
     assert f"handoff: {f}" in r.stdout
     assert calls(env)[-1]["args"] == ["--machine", "cloud", "pane", "close", "w9:p1"]
+
+
+# --- concurrency: two orch runs at once, against a fake herdr that keeps state -----------------------------------
+
+# Remembers workspaces, panes and agents in herd.json, so what one orch run creates the next one sees, and can take
+# its time over a verb ("delay": {"workspace create": 1}) so that two runs overlap. It logs to calls.jsonl like the
+# recorder. Its agents: "agent prompt" moves state_change_seq on and shows the agent's "after_prompt" screen.
+STATEFUL_HERDR = textwrap.dedent("""\
+    #!/usr/bin/env python3
+    import fcntl, json, os, sys, time
+    fake = os.environ["FAKE_DIR"]
+    args = sys.argv[1:]
+    inner = args[2:] if args[:1] == ["--machine"] else args
+    verb = " ".join(inner[:2])
+    path = os.path.join(fake, "herd.json")
+
+    def opt(name):
+        return inner[inner.index(name) + 1]
+
+    def locked(change, log=False):
+        with open(path + ".lock", "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            if log:
+                with open(os.path.join(fake, "calls.jsonl"), "a") as f:
+                    f.write(json.dumps({"cmd": "herdr", "args": args, "stdin": ""}) + "\\n")
+            state = json.load(open(path))
+            out = change(state)
+            json.dump(state, open(path, "w"))
+            return state, out
+
+    state, _ = locked(lambda s: None, log=True)
+    time.sleep(state.get("delay", {}).get(verb, 0))  # outside the lock: the other run goes on meanwhile
+
+    def new_pane(s, wid):
+        pane = {"pane_id": f"{wid}:p{len(s['panes']) + 1}", "workspace_id": wid, "cwd": opt("--cwd")}
+        s["panes"].append(pane)
+        return pane
+
+    def answer(s):
+        if verb == "workspace list":
+            return {"workspaces": s["workspaces"]}
+        if verb == "pane list":
+            return {"panes": s["panes"]}
+        if verb == "workspace create":
+            ws = {"workspace_id": f"w{len(s['workspaces']) + 1}", "label": opt("--label")}
+            s["workspaces"].append(ws)
+            return {"workspace": ws, "tab": {}, "root_pane": new_pane(s, ws["workspace_id"])}
+        if verb == "tab create":
+            return {"tab": {}, "root_pane": new_pane(s, opt("--workspace"))}
+        if verb == "agent start":
+            s["agents"][inner[2]] = {"agent_status": "idle", "state_change_seq": 1, "screen": "❯\\n"}
+            return {}
+        agent = s["agents"].get(inner[2]) if len(inner) > 2 else None
+        if verb == "agent prompt":
+            agent["state_change_seq"] += 1
+            agent["screen"] = agent.get("after_prompt", agent["screen"])
+            return {}
+        if verb == "agent get":
+            return {"agent": {k: agent[k] for k in ("agent_status", "state_change_seq")}}
+        if verb == "agent read":
+            return agent["screen"]
+        return {}
+
+    if verb == "agent read":  # the screen as it was when the read began, like a slow terminal read
+        out = answer(state)
+    else:
+        _, out = locked(answer)
+    sys.stdout.write(out if isinstance(out, str) else json.dumps({"result": out}))
+""")
+
+
+@pytest.fixture
+def herd(env):
+    """env, with STATEFUL_HERDR as herdr; herd(state) writes its starting state and returns a function that reads
+    the current one."""
+    p = env["fake"] / "bin/herdr"
+    (env["fake"] / "bin/slack-dm").unlink()
+    (env["fake"] / "bin/slack-dm").symlink_to(env["fake"] / "bin/ssh")  # keep the recorder for slack-dm
+    p.write_text(STATEFUL_HERDR)
+
+    def start(state):
+        path = env["fake"] / "herd.json"
+        path.write_text(json.dumps({"workspaces": [], "panes": [], "agents": {}, **state}))
+        return lambda: json.loads(path.read_text())
+    return start
+
+
+def run_at_once(env, *commands):
+    """Each command (a list of orch arguments) as its own orch process, all started together."""
+    (env["fake"] / "responses.json").write_text("{}")
+    inherited = {k: v for k, v in os.environ.items() if not k.startswith(("ORCH_", "XDG_"))}
+    e = {**inherited, "FAKE_DIR": str(env["fake"]), "HOME": str(env["home"]),
+         "PATH": f'{env["fake"] / "bin"}:{os.environ["PATH"]}', "ORCH_SLACK_DM": str(env["fake"] / "bin/slack-dm")}
+    procs = [subprocess.Popen([str(ORCH), *c], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=e)
+             for c in commands]
+    return [(p.wait(timeout=120), p.stdout.read(), p.stderr.read()) for p in procs]
+
+
+def test_two_dispatches_at_once_to_a_new_project_share_one_workspace(env, herd):
+    # The orchestrator dispatches a coder and a tester for the same new project in parallel. Each looked for the
+    # project's workspace, found none, and created one: two workspaces for one project, and the next dispatch picks
+    # either.
+    project = str(env["home"] / "code/proj")
+    herd_state = herd({"delay": {"workspace create": 1}})
+    results = run_at_once(env, *[["dispatch", "--project", project, "--name", n, "--prompt", "x", "--no-footer"]
+                                 for n in ("coder", "tester")])
+    assert all(rc == 0 for rc, _, _ in results), results
+    state = herd_state()
+    assert len(state["workspaces"]) == 1, state["workspaces"]
+    assert {p["workspace_id"] for p in state["panes"]} == {state["workspaces"][0]["workspace_id"]}
+    assert set(state["agents"]) == {"coder", "tester"}
+
+
+def test_two_collects_of_one_agent_send_continue_once_after_a_lost_connection(env, herd):
+    # The orchestrator's routine collects an agent while the orchestrator itself, or a second routine, collects it too.
+    # Both saw the turn cut off by "API Error: Connection lost" and both typed "continue": the agent got two resume
+    # prompts and ran the rest of the task twice.
+    cut = "❯ task\n● Recording...\n● API Error: Connection lost mid-response. The response above may be incomplete.\n❯\n"
+    final = "❯ continue\n● Feature recorded.\n✻ Baked for 3m · done\n❯\n"
+    herd_state = herd({"delay": {"agent read": 1},
+                       "agents": {"fixer": {"agent_status": "done", "state_change_seq": 9, "screen": cut,
+                                            "after_prompt": final}}})
+    results = run_at_once(env, ["collect", "fixer", "--timeout", "30"], ["collect", "fixer", "--timeout", "30"])
+    assert all(rc == 0 for rc, _, _ in results), results
+    assert all("Feature recorded." in out for _, out, _ in results), results
+    prompts = sent_prompts(env)
+    assert len(prompts) == 1 and "Continue the original task" in prompts[0], prompts
+    assert herd_state()["agents"]["fixer"]["state_change_seq"] == 10
+
+
+def test_an_empty_trusted_dirs_setting_still_trusts_the_default(env):
+    # Documented in the README: like every orch setting, an empty value counts as unset, so ORCH_TRUSTED_DIRS= keeps
+    # the default ~/code. Pinned here so a change to it is a deliberate one.
+    project = str(env["home"] / "code/proj")
+    r = run(env, trust_responses(env), "dispatch", "--project", project, "--name", "fixer", "--prompt", "x",
+            extra={"ORCH_TRUSTED_DIRS": ""})
+    assert r.returncode == 0, r.stderr
+    assert "agent send-keys" in herdr_verbs(env)

@@ -32,6 +32,9 @@ class FakeSlack:
         self.http_status = 200  # the HTTP status of every API answer; Slack answers a rate limit with 429
         # 0: users.conversations returns every channel at once. N: N per page, with a next_cursor, as Slack does.
         self.channels_page_size, self.channel_cursors = 0, []
+        # Seconds chat.postMessage waits before it answers, after it has taken the post: Slack posted the message,
+        # but its answer comes too late for the script.
+        self.post_delay = 0
         self.lock = threading.Lock()
         fake = self
 
@@ -102,7 +105,15 @@ class FakeSlack:
                                                         f"{params['message_ts'].replace('.', '')}"}
                     else:
                         out = {"ok": False, "error": f"unexpected {method}"}
+                if method == "chat.postMessage" and fake.post_delay:
+                    time.sleep(fake.post_delay)  # outside the lock: other calls are answered meanwhile
                 data = json.dumps(out).encode()
+                try:
+                    self.answer(data)
+                except OSError:
+                    pass  # the script gave up waiting and closed the connection
+
+            def answer(self, data):
                 self.send_response(fake.http_status)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(data)))
@@ -170,6 +181,34 @@ def test_failed_post_does_not_use_up_a_number(slack):
     assert post(slack, "lost").returncode != 0
     post(slack, "kept")
     assert fake.posts == [f"<@{USER}> #1 kept"]
+
+
+def test_a_post_slack_took_but_answered_too_late_keeps_its_number(slack):
+    # The human answers by number ("1.A"): a second message with the same number makes that answer ambiguous. Slack
+    # posted #1 but answered after the script's 30-s limit; the script cannot tell, so #1 must not be used again.
+    fake, _ = slack
+    fake.post_delay = 35
+    late = post(slack, "first")
+    fake.post_delay = 0
+    again = post(slack, "second")
+    assert again.returncode == 0, again.stderr
+    assert [p.split()[1] for p in fake.posts] == ["#1", "#2"]
+    assert again.stdout.split()[0] == "#2"
+    assert late.returncode != 0
+    assert "#1 may have been posted" in late.stderr, late.stderr
+
+
+@pytest.mark.parametrize("first", ["dm", "D0DM"])
+def test_the_dm_by_name_and_by_its_id_share_one_numbering(slack, first):
+    # `slack-dm channels` lists no DM, but an agent can learn the DM's ID from a permalink or from get, and pass it as
+    # --channel. It is the same conversation, so the human's numbers must not start again at #1.
+    fake, _ = slack
+    other = "D0DM" if first == "dm" else "dm"
+    for channel in (first, other, first):
+        r = post(slack, "x", channel=channel)
+        assert r.returncode == 0, r.stderr
+    assert [p.split()[0] for p in fake.posts] == ["#1", "#2", "#3"]  # a DM mentions nobody
+    assert {p["channel"] for p in fake.post_params} == {"D0DM"}
 
 
 def test_polling_between_posts_keeps_the_counter(slack):

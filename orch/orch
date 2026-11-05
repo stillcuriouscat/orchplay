@@ -13,7 +13,10 @@
 Settings come from the environment, then from NAME=value lines in $ORCH_CONFIG (default ~/.config/orch/config).
 """
 import argparse
+import contextlib
 import datetime
+import fcntl
+import hashlib
 import json
 import os
 import re
@@ -97,6 +100,18 @@ def herdr(*args, check=True):
         # A screen can start with '{' (an agent that printed JSON); it is still text.
         return out
     return json.loads(out)["result"] if out.startswith("{") else out
+
+
+@contextlib.contextmanager
+def orch_lock(*key):
+    """Held by one orch run at a time on this computer (all share STATE_DIR) for the same key on the same machine.
+    Yields the path of a small file that belongs to the key, for what the run holding the lock wants to remember."""
+    d = STATE_DIR / "locks"
+    d.mkdir(parents=True, exist_ok=True)
+    base = d / hashlib.sha256(json.dumps([MACHINE, *key]).encode()).hexdigest()[:20]
+    with open(f"{base}.lock", "w") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        yield Path(f"{base}.json")
 
 
 def agent_info(name):
@@ -244,11 +259,14 @@ def cmd_dispatch(a):
             agent_args += ["--effort", effort]
     elif a.model or a.effort:
         sys.exit(f"--model/--effort only map to claude flags; for {a.kind} pass its own flags with --agent-arg")
-    wid = find_workspace(project)
-    if wid:
-        created = herdr("tab", "create", "--workspace", wid, "--cwd", project, "--label", a.name, "--no-focus")
-    else:
-        created = herdr("workspace", "create", "--cwd", project, "--label", Path(project).name, "--no-focus")
+    # Two dispatches to a new project at once would each find no workspace and each create one; the lock makes the
+    # second wait until the first one's workspace exists, and then it opens a tab there.
+    with orch_lock("workspace", project):
+        wid = find_workspace(project)
+        if wid:
+            created = herdr("tab", "create", "--workspace", wid, "--cwd", project, "--label", a.name, "--no-focus")
+        else:
+            created = herdr("workspace", "create", "--cwd", project, "--label", Path(project).name, "--no-focus")
     pane = created["root_pane"]["pane_id"]
     started = subprocess.run(herdr_cmd("agent", "start", a.name, "--kind", a.kind, "--pane", pane,
                                        "--timeout", "60000", "--", *agent_args), capture_output=True, text=True)
@@ -304,7 +322,8 @@ def collect_one(name, timeout_s, lines):
     while True:
         left = max(1, int(deadline - time.monotonic()))
         subprocess.run(herdr_cmd("agent", "wait", name, "--timeout", str(left * 1000)), capture_output=True)
-        status = agent_status(name)
+        info = agent_info(name)
+        status = info["agent_status"]
         # A blocked agent's history cannot be scrolled, so only its visible screen is readable.
         source = "visible" if status == "blocked" else "recent-unwrapped"
         # Read far back: on a short transcript the last rows are blank padding above the input box.
@@ -315,11 +334,25 @@ def collect_one(name, timeout_s, lines):
             return name, status, final_summary(screen, lines)
         if API_LOST.search(tail) and resumes < API_LOST_RESUMES:
             resumes += 1
-            send_task(name, RESUME_FILE.read_text().strip())
+            resume(name, info.get("state_change_seq"))
             continue
         if not BACKGROUND_WAIT.search(tail):
             return name, status, final_summary(screen, lines)
         time.sleep(5)
+
+
+def resume(name, seq):
+    """Tell the agent to continue the turn that the lost connection cut off; seq is its state_change_seq when that
+    turn was read. Two collects of one agent (the routine's and the orchestrator's) both see the cut; only the first
+    to get here sends, or the agent would get two prompts and do the rest of the task twice."""
+    with orch_lock("resume", name) as seen:
+        try:
+            done = seq is not None and json.loads(seen.read_text()) == seq
+        except (FileNotFoundError, ValueError):
+            done = False
+        if not done:
+            send_task(name, RESUME_FILE.read_text().strip())
+            seen.write_text(json.dumps(seq))
 
 
 def cmd_collect(a):
