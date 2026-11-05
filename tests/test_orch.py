@@ -785,9 +785,6 @@ def test_collect_with_one_unknown_agent_still_prints_the_others(env):
     assert "typo" in r.stderr
 
 
-@pytest.mark.xfail(strict=True, reason="bug: retire accepts any HANDOVER file up to 5 s older than its own start, so "
-                                       "a handoff another agent in the same project just wrote lets it close an agent "
-                                       "that wrote none")
 def test_retire_does_not_take_a_handover_written_before_it_started(env):
     # E.g. `orch retire a; orch retire b` for two agents in one project: b's /handoff writes nothing, a's file is 3 s old.
     project = str(env["home"] / "code/proj")

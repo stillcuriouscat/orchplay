@@ -360,7 +360,8 @@ def cmd_ctx(a):
 
 
 def newest_handover(project, since):
-    """Newest handoffs/HANDOVER_*.md written after `since`, on this machine or the --machine host."""
+    """Newest handoffs/HANDOVER_*.md written after `since`, on this machine or the --machine host (whose clock is
+    taken to agree with this one's, as with NTP)."""
     if not MACHINE:
         files = [p for p in Path(project, "handoffs").glob("HANDOVER_*.md") if p.stat().st_mtime >= since]
         return str(max(files, key=lambda p: p.stat().st_mtime)) if files else None
@@ -371,7 +372,7 @@ def newest_handover(project, since):
         sys.exit(f"no saved Herdr machine {MACHINE!r}; `herdr machine list` shows the saved ones")
     # ssh joins its arguments into one line for the remote login shell, so the path is quoted for that shell.
     handoffs = shlex.quote(f"{project}/handoffs")
-    out = subprocess.run(["ssh", target, f"find {handoffs} -name 'HANDOVER_*.md' -newermt @{int(since)} "
+    out = subprocess.run(["ssh", target, f"find {handoffs} -name 'HANDOVER_*.md' -newermt @{since:.3f} "
                           "-printf '%T@ %p\\n' 2>/dev/null | sort -n | tail -1 | cut -d' ' -f2-"],
                          capture_output=True, text=True, timeout=60).stdout.strip()
     return out.splitlines()[-1] if out else None
@@ -381,7 +382,9 @@ def cmd_retire(a):
     info = agent_info(a.name)
     if info["agent_status"] == "working":
         sys.exit(f"{a.name} is still working; retire it after it settles")
-    started = time.time() - 5
+    # Only a file written after this moment is this agent's handoff: an older one may be another agent's in the same
+    # project (`orch retire a; orch retire b`), and taking it would close an agent that wrote none.
+    started = time.time()
     send_task(a.name, skill_command(info["agent"], "handoff"), before=info["state_change_seq"])
     subprocess.run(herdr_cmd("agent", "wait", a.name, "--timeout", str(a.timeout * 1000)), capture_output=True)
     if agent_status(a.name) == "blocked":

@@ -47,7 +47,7 @@ message sent or received.
 | `no context usage on <name>'s screen` | `ctx` did not find a context-usage line; the agent's status line may be off or have a new layout. |
 | `<name> is still working; retire it after it settles` | `retire` only closes settled agents. |
 | `<name> is waiting for the user during /handoff; it stays open:` (exit code 2) | `/handoff` asks a question; answer it in the pane, then retire again. |
-| `no new handoff file under <dir>/handoffs; <name> stays open` | Your `handoff` skill did not write `handoffs/HANDOVER_*.md` in the project. |
+| `no new handoff file under <dir>/handoffs; <name> stays open` | Your `handoff` skill did not write `handoffs/HANDOVER_*.md` in the project after `retire` sent it. A file written before that (another agent's, or an earlier one) does not count. With `--machine`, the file's time is compared with this machine's clock, so the two clocks must agree (NTP). |
 | `<name>: herdr <verb> failed: <herdr's message>` (from `collect`) | Herdr could not answer for that agent: a typo in the name, or its pane was closed. The other agents' summaries are still printed; `collect` then ends with `<n> of <m> agents not collected` and exit code 1. `herdr agent list` shows the names. |
 | `posting <name>'s summary to <channel> failed: <slack-dm's message>` | `collect --slack` could not post that summary; the message is slack-dm's own (see the slack-dm table above). Every summary is still printed. |
 | `<n> of <m> summaries not posted to <channel>` (exit code 1) | The last line after one or more failed posts above. Fix the cause, then post again with `orch collect ... --slack`. |
