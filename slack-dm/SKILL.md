@@ -25,7 +25,7 @@ $S watch [--until "2026-10-14 20:45"] [--interval 30] [--remind 600]
                                     # for a background watcher: one notice line while messages wait, no text,
                                     # nothing marked read
 $S watch --once [--until "2026-10-14 20:45"]   # wait for messages, print them like poll, mark them read, exit
-$S channels                         # the channels the bot is in (id, name)
+$S channels                         # the channels the bot is in: {"id","name","private"} per line
 $S --channel C get <ts>             # one message (top-level, or a thread reply also sent to the channel), read-only:
                                     # {"channel","ts","from_user","text","permalink"}; fails if there is none
 

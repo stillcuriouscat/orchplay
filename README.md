@@ -141,9 +141,12 @@ file, for example `SLACK_DM_TOKEN_CMD=pass show slack/bot`.
 ```bash
 S=~/.claude/skills/slack-dm/slack-dm
 printf 'Test message. {N}.1 Did it reach your phone? A) yes  B) no' | $S post   # prints "#1 <ts>"
-# answer "1.1.A" in the bot's DM, then:
+# answer "1.1.A" in the bot's DM (in Slack, under Apps: slack-dm), then:
 $S poll                                                                     # {"ts": "...", "text": "1.1.A"}
 ```
+
+`poll` prints nothing when there is no new reply. An error names what is missing; see
+[docs/troubleshooting.md](docs/troubleshooting.md).
 
 For a channel, invite the bot first (`/invite @slack-dm`), then use `--channel '#name'`. Give each agent that runs
 at the same time its own channel: one channel has one poller at a time.
@@ -181,8 +184,9 @@ The default paths follow `XDG_CONFIG_HOME` and `XDG_STATE_HOME` when those are s
 
 ## Set up the orchestrator
 
-1. Install Herdr and work inside it. Check that orch reaches it: `~/.claude/skills/orch/orch status` lists the
-   agents Herdr runs (an empty list is fine; `herdr ... failed` means it does not).
+1. Install Herdr and work inside it. Check that orch reaches it: `~/.claude/skills/orch/orch status` prints one
+   line per agent Herdr runs, or nothing when there is none yet. `herdr not found on PATH` means Herdr is not
+   installed; `herdr ... failed` means orch cannot reach it.
 2. Give the orchestrator a home and its guide:
    ```bash
    mkdir -p ~/code/orchestrator
@@ -196,9 +200,13 @@ The default paths follow `XDG_CONFIG_HOME` and `XDG_STATE_HOME` when those are s
      --prompt "Read CLAUDE.md, then post an online message to #orchestrator."
    ```
 5. Install the routines: `crontab -e` and add the lines from
-   [`orchestrator/crontab.example`](orchestrator/crontab.example) with your path.
-6. `orch retire` and `orch dispatch --load-handover` run two skills you provide: `handoff`, which must write
-   `handoffs/HANDOVER_*.md` in the project, and `load-handover`, which reads the newest one.
+   [`orchestrator/crontab.example`](orchestrator/crontab.example), with `/path/to/checkout` replaced by the
+   absolute path of your clone (for example `/home/you/code/orchplay`). Cron has a short `PATH`: `orch-tick` finds
+   `herdr` in `~/.local/bin` or `/usr/local/bin`; anywhere else, set `PATH` in the crontab. `orch-tick` logs to
+   `~/.local/state/orchestrator/tick.log`.
+6. `orch retire` and `orch dispatch --load-handover` run two skills you provide; they are not in this repository:
+   `handoff`, which must write `handoffs/HANDOVER_*.md` in the project, and `load-handover`, which reads the newest
+   one. Without them, `retire` leaves the agent open and says that no new handoff file was found.
 
 ### orch settings
 
@@ -223,25 +231,32 @@ The agent-facing manuals are [`slack-dm/SKILL.md`](slack-dm/SKILL.md) and [`orch
 
 ```bash
 S=~/.claude/skills/slack-dm/slack-dm
-printf '%s' "text with {N}.1 questions" | $S [--channel C] [--as NAME] post
-printf '%s' "note" | $S upload demo.mp4
+printf '%s' "text with {N}.1 questions" | $S [--channel C] [--as NAME] post   # prints "#N <ts>"
+printf '%s' "note" | $S upload demo.mp4   # prints "#N <file id>"
 $S poll                                   # new replies as JSON lines, then marked read
 $S watch --until '21:30'                  # keep polling, print a notice while replies wait (run it in the
                                           # background, e.g. Claude Code's Monitor; read them with poll)
+$S watch --until '21:30' --interval 30 --remind 600   # the defaults: poll every 30 s, repeat the notice every 600 s
 $S watch --once --until '21:30'           # print the first replies like poll and exit (agents that see output
                                           # only at exit)
 $S --channel C get <ts>                   # one message as JSON: who wrote it, text, permalink (read-only)
+$S channels                               # the channels the bot is in, one JSON line each
 
 O=~/.claude/skills/orch/orch
 $O status                                 # every agent, blocked ones first; --json for a script
 $O dispatch --project ~/code/app --name app-fix --prompt "Fix the failing login test"
 $O dispatch --project ~/code/app --name app-docs --kind codex --prompt-file task.md
+$O dispatch --project ~/code/app --name app-next --model opus --effort high --load-handover --prompt "Go on"
+$O dispatch --project ~/code/app --name app-omp --kind omp --agent-arg=--omp-flag --prompt "..."  # omp's own flag
 $O prompt app-fix "Also add a regression test"
-$O collect app-fix --slack
+$O collect app-fix --slack                # also: --timeout SEC (default 1500), --lines N (default 20)
 $O ctx app-fix                            # context usage in percent
-$O retire app-fix
+$O retire app-fix                         # also: --timeout SEC to wait for /handoff (default 900)
 $O --machine build-box status             # the same on a saved Herdr machine (`herdr machine list`)
 ```
+
+Options go before the command for slack-dm (`$S --channel C post`, not `$S post --channel C`); after the command
+they are refused. `orch --help` and `orch <command> --help` list every option.
 
 When a command fails, [docs/troubleshooting.md](docs/troubleshooting.md) explains its error message.
 
@@ -281,7 +296,7 @@ Without Docker (Linux, bash, GNU coreutils, python3):
 
 ```bash
 python3 -m pip install pytest==8.3.3
-python3 -m pytest -q -p no:cacheprovider tests      # about two minutes
+python3 -m pytest -q -p no:cacheprovider tests      # about three minutes
 ```
 
 All tests are black-box tests through the command-line entry points, with a fake Slack API (a local HTTP server),
