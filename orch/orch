@@ -316,9 +316,61 @@ API_LOST = re.compile(r"API Error: Connection lost")
 API_LOST_RESUMES = 3
 
 
+# A `herdr agent read --source recent-unwrapped` that overlaps the start of a turn can leave Claude Code's view
+# scrolled up: the last row above the input box ends with one of these, and every later read shows an older part of
+# the conversation.
+SCROLLED_UP = re.compile(r"(Jump to bottom|\d+ new messages?) \(ctrl\+End\) ↓\s*$")
+CTRL_END = "\x1b[1;5F"  # the xterm sequence of ctrl+End; herdr's send-keys has no name for it
+SCROLL_REDRAW = 1  # seconds Claude Code gets to redraw after ctrl+End
+
+
+def row_above_input_box(screen):
+    """The last non-empty row above Claude Code's input box (the rule over its last `❯` row); None when the screen
+    has no input box."""
+    rows = screen.splitlines()
+    inputs = [i for i, r in enumerate(rows) if r.lstrip().startswith("❯")]
+    if not inputs or inputs[-1] == 0 or set(rows[inputs[-1] - 1].strip()) != {"─"}:
+        return None
+    return next((r for r in reversed(rows[:inputs[-1] - 1]) if r.strip()), None)
+
+
+def view_is_scrolled_up(name):
+    """Only that row says so; a reply row that merely ends with the same words does not."""
+    row = row_above_input_box(herdr("agent", "read", name, "--source", "visible", "--lines", "15"))
+    return row is not None and SCROLLED_UP.search(row) is not None
+
+
+def read_latest(name, status, pane, source):
+    """The agent's recent screen. When the view is scrolled up, an idle or finished agent that nobody is looking at
+    is sent ctrl+End once and read again. A working agent (it may be reading its own transcript), a blocked one (a key
+    would answer its box) and a pane a person has focused (they may have scrolled up to read) get no key. The status
+    is asked again right before the key. Returns the screen and a line for the summary when the view could not be
+    brought back (else None)."""
+    screen = herdr("agent", "read", name, "--source", source, "--lines", "400")
+    if status not in ("idle", "done") or not view_is_scrolled_up(name):
+        return screen, None
+    now = agent_info(name)
+    if now["agent_status"] not in ("idle", "done"):
+        return screen, (f"({name}'s view is scrolled up and it started working again, so no key was sent; "
+                        "the text above may be old)")
+    if now.get("focused"):
+        return screen, f"({name}: you are looking at this pane and its view is scrolled up; the text above may be old)"
+    herdr("pane", "send-text", pane, CTRL_END)
+    time.sleep(SCROLL_REDRAW)
+    note = (f"({name}'s view is scrolled up and ctrl+End did not bring it back; the text above may be old)"
+            if view_is_scrolled_up(name) else None)
+    return herdr("agent", "read", name, "--source", source, "--lines", "400"), note
+
+
 def collect_one(name, timeout_s, lines):
     deadline = time.monotonic() + timeout_s
     resumes = 0
+    scroll_note = None  # of the latest read: a later read that got the view back drops it
+
+    def summary_of(screen):
+        summary = final_summary(screen, lines)
+        return f"{summary}\n{scroll_note}" if scroll_note else summary
+
     while True:
         left = max(1, int(deadline - time.monotonic()))
         subprocess.run(herdr_cmd("agent", "wait", name, "--timeout", str(left * 1000)), capture_output=True)
@@ -327,17 +379,17 @@ def collect_one(name, timeout_s, lines):
         # A blocked agent's history cannot be scrolled, so only its visible screen is readable.
         source = "visible" if status == "blocked" else "recent-unwrapped"
         # Read far back: on a short transcript the last rows are blank padding above the input box.
-        screen = herdr("agent", "read", name, "--source", source, "--lines", "400")
+        screen, scroll_note = read_latest(name, status, info.get("pane_id"), source)
         # Claude can look settled while it waits for its own background agents; that turn is not over yet.
         tail = final_summary(screen, 5)
         if time.monotonic() >= deadline:
-            return name, status, final_summary(screen, lines)
+            return name, status, summary_of(screen)
         if API_LOST.search(tail) and resumes < API_LOST_RESUMES:
             resumes += 1
             resume(name, info.get("state_change_seq"))
             continue
         if not BACKGROUND_WAIT.search(tail):
-            return name, status, final_summary(screen, lines)
+            return name, status, summary_of(screen)
         time.sleep(5)
 
 

@@ -68,6 +68,9 @@ Rule: **one new agent per new piece of work.** When an agent is done:
   `orch prompt` sends it without waiting and prints "delivered while it was working".
 - `collect` reads the last 400 rows and keeps only what is between the last prompt and the input box. On a short
   transcript the last rows are blank, so reading only the last N rows finds nothing.
+- A read can leave Claude Code's view scrolled up (`N new messages (ctrl+End) ↓` above the input box); then every
+  read shows an older answer. `collect` sends ctrl+End once to an idle or done agent and reads again. A working or
+  blocked agent, or a pane you are looking at, gets no key; the summary then says the text may be old.
 - A blocked agent's screen can only be read as it is (`--source visible`). When you see a question, find out what it
   asks; if it is not yours to answer, pass it on to the user.
 - On a flaky network Claude ends a turn early with "API Error: Connection lost mid-response", and Herdr shows done.

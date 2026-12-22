@@ -10,6 +10,32 @@ finished work before you see it, sending back what falls short. Only the decisio
 
 *Click the animation for the full 88-second video.*
 
+## Who it is for
+
+You run more than one coding agent (Claude Code, Codex or omp), and you cannot watch them all day. You want them to
+keep working while you are away. You want them to ask you only when a decision is really yours.
+
+## What you need
+
+- **[Herdr](https://herdr.dev).** Your agents run inside Herdr, a terminal app for coding agents. The orchestrator
+  controls them through Herdr. Without Herdr, `orch` and the orchestrator do not work.
+- **A Slack workspace** where you can add an app. The questions come to your phone there.
+- Linux, bash and python3 3.8 or newer. There are no Python packages to install. The full list is in [Requirements](#requirements).
+
+`slack-dm` also works alone, without Herdr. If you only want your agents to ask you on Slack, set up only slack-dm.
+
+## Quick start
+
+1. [Install](#install): clone this repository and link the two skills into `~/.claude/skills/`.
+2. [Create the Slack app](#1-create-the-slack-app), then
+   [store its token and your member ID](#2-store-the-token-and-your-member-id).
+3. [Send yourself a test message](#3-try-it) and answer it on your phone.
+4. Install Herdr, then [set up the orchestrator](#set-up-the-orchestrator): give it a home and a guide, start it, and
+   add its routines to cron.
+
+Steps 1 to 3 take about 5 minutes. Step 4 takes longer, because you write the orchestrator's guide for your own
+projects.
+
 ## Why
 
 Running several coding agents is a lot of small management: start the next task, notice the agent that is stuck,
