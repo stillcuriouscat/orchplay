@@ -218,8 +218,9 @@ def dm_channel():
     with open(DM_STATE + ".lock", "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         s = load(DM_STATE)
-        if "channel" not in s:
+        if s.get("user") != USER:  # also a DM opened for a member ID that the human has corrected since
             s["channel"] = api("conversations.open", users=USER)["channel"]["id"]
+            s["user"] = USER
             save(DM_STATE, s)
         return s["channel"]
 

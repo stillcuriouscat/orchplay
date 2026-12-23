@@ -338,6 +338,15 @@ def test_a_channel_the_bot_was_not_invited_to_says_to_invite_it(slack):
     assert r.returncode != 0 and "/invite @slack-dm" in r.stderr, r.stderr
 
 
+def test_a_corrected_member_id_gets_the_dm(slack):
+    # A wrong ID that exists (a colleague's) opens a DM with them; once corrected, messages must not stay there.
+    fake, _ = slack
+    post(slack, "one", channel="dm", env={"SLACK_DM_USER": "UWRONG1"})
+    post(slack, "two", channel="dm")
+    post(slack, "three", channel="dm")
+    assert fake.opened == ["UWRONG1", USER]
+
+
 def test_environment_wins_over_the_config_file(slack):
     fake, home = slack
     other = home / "elsewhere"
