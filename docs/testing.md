@@ -31,19 +31,19 @@ python3 -m pytest -q tests/test_slack_dm.py -k watch
 ```
 
 A full run takes about three minutes. The slowest parts are
-`test_a_token_command_that_hangs_fails_after_30_seconds`, which waits out the real 30-second limit,
-`test_prompt_warns_when_the_agent_has_not_reacted_after_60_seconds`, which waits out orch's real 60-second limit, the `watch`
+`test_a_token_command_that_hangs_fails_after_30_seconds`, which waits out the real 30-second limit, the `watch`
 tests, which run real background watchers for a few seconds each, and the orch tests, which poll the fake herdr
-the way orch polls the real one.
+the way orch polls the real one. `test_prompt_exits_3_when_the_agent_has_not_taken_the_task_after_60_seconds`
+checks orch's 60-second limit with a faster test clock, so it does not wait a real minute.
 
-Expected result: everything passes, with one skipped test. No `xfail` is open at the moment; this is what one means:
+Expected result: everything passes, with one skipped test.
 
 - `skipped`: the Claude Code `grep` replay of the lost-replies case runs only when `SLACK_DM_TEST_CLAUDE_BIN`
   names a claude binary; with `make test`, that binary must also be mounted into the container.
 - `xfail`: known bugs, each with its reason in the `xfail` marker. Each one is `strict`: when the bug gets
-  fixed, the test passes, and the run reports that as a failure. Then remove the marker. None is open.
+  fixed, the test passes, and the run reports that as a failure. Then remove the marker. None is open at the moment.
 
-A clean run reads `207 passed, 1 skipped`.
+A clean run reads `221 passed, 1 skipped`.
 
 `test_a_post_slack_took_but_answered_too_late_keeps_its_number` waits out slack_dm.py's real 30-second limit on
 a Slack answer.
@@ -104,7 +104,9 @@ They keep the docs true. Every `orch` and `slack-dm` command and flag named in t
 `--help`, and every flag in `--help` must be in the README or the tool's `SKILL.md`. Relative links must point to a
 file and heading that exist. `crontab.example` must match the routines table in `CLAUDE.template.md`. The README's
 Install, "Store the token" and "Try it" blocks, and the command that starts the orchestrator, run as written
-(only `git clone` is replaced by a link to the checkout) and must print what the README's comments say.
+(only `git clone` is replaced by a link to the checkout) and must print what the README's comments say. The skills
+the README links must be in the repository with a readable front matter, and `orch retire` must find a file named
+the way `handoff/SKILL.md` says.
 
 When one fails after you change a CLI, change the docs in the same commit. A flag the docs name that belongs to
 another program (docker, ssh, herdr) goes into `OTHER_PROGRAMS_FLAGS`.
@@ -127,4 +129,8 @@ for links. No real names, IDs, tokens, host names or addresses.
 ## Manual check in real Herdr
 
 The fakes answer the way Herdr answered when the tests were written, so a change to `dispatch`, `prompt`,
-`collect` or `retire` also needs one run in real Herdr; the README's [Tests](../README.md#tests) section says how.
+`collect` or `retire` also needs one run in real Herdr. In a scratch project (`/handoff` writes files there):
+
+1. Dispatch an agent that answers with one line, and `collect` its answer.
+2. Send a follow-up and `collect` again.
+3. `retire` the agent. Check that the handoff file exists and the pane is gone.

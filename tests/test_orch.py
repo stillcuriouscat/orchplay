@@ -24,7 +24,11 @@ FAKE_CMD = textwrap.dedent("""\
     responses = json.load(open(os.path.join(fake, "responses.json")))
     inner = args[2:] if args[:1] == ["--machine"] else args
     key = name if name != "herdr" else " ".join(inner[:2])
+    if key == "agent send-keys" and inner[3:] == ["enter"]:
+        open(os.path.join(fake, "enter-sent"), "w").close()
     r = responses.get(key, {"result": {}})
+    if os.path.exists(os.path.join(fake, "enter-sent")):
+        r = responses.get("after_enter", {}).get(key, r)
     if isinstance(r, list):  # successive calls get successive answers; the last one repeats
         counter = os.path.join(fake, "count-" + key.replace(" ", "_"))
         n = int(open(counter).read()) if os.path.exists(counter) else 0
@@ -60,6 +64,18 @@ def run(env, responses, *args, extra=None, orch=ORCH):
          "PATH": f'{env["fake"] / "bin"}:{os.environ["PATH"]}', "ORCH_SLACK_DM": str(env["fake"] / "bin/slack-dm"),
          **(extra or {})}
     return subprocess.run([str(orch), *args], capture_output=True, text=True, env=e)
+
+
+def fast_clock(env):
+    # Advance orch's clock when it sleeps; fake herdr still runs with real time.
+    (env["tmp"] / "sitecustomize.py").write_text(textwrap.dedent("""\
+        import sys, time
+        if sys.argv[0].endswith('/orch'):
+            now = [0.0]
+            time.monotonic = lambda: now[0]
+            time.sleep = lambda seconds: now.__setitem__(0, now[0] + max(seconds, 2))
+    """))
+    return {"PYTHONPATH": str(env["tmp"])}
 
 
 def calls(env, cmd="herdr"):
@@ -149,7 +165,7 @@ def test_dispatch_returns_only_after_the_agent_picked_up_the_task(env):
 
 
 def agent_state(status, seq):
-    return {"agent": {"agent_status": status, "state_change_seq": seq}}
+    return {"agent": {"agent": "claude", "agent_status": status, "state_change_seq": seq}}
 
 
 def test_follow_up_prompt_waits_until_the_agent_state_changes(env):
@@ -348,10 +364,9 @@ def lifecycle_agent(env, status, seq, cwd, kind="claude"):
     return {"agent": {"agent": kind, "agent_status": status, "state_change_seq": seq, "cwd": cwd, "pane_id": "w9:p1"}}
 
 
-def fresh_handover(project, future=60):
-    d = Path(project) / "handoffs"
-    d.mkdir(parents=True, exist_ok=True)
-    f = d / "HANDOVER_2026-10-27_11-00-00.md"
+def fresh_handover(project, future=60, name="handoffs/HANDOVER_2026-10-27_11-00-00.md"):
+    f = Path(project) / name
+    f.parent.mkdir(parents=True, exist_ok=True)
     f.write_text("# handover")
     t = time.time() + future  # written "during" the run
     os.utime(f, (t, t))
@@ -410,6 +425,18 @@ def test_retire_stops_when_handoff_waits_for_user_approval(env):
             "agent read": "Add this to global memory?\n❯ 1. Yes\n"}
     r = run(env, resp, "retire", "fixer")
     assert r.returncode == 2 and "global memory" in r.stdout
+    assert "pane close" not in herdr_verbs(env)
+
+
+def test_retire_of_an_agent_already_waiting_for_the_user_shows_its_question(env):
+    # Real run: the agent stood at a permission prompt; herdr refuses to type into it, and its raw error came out.
+    project = str(env["home"] / "code/proj")
+    resp = {"agent get": lifecycle_agent(env, "blocked", 3, project),
+            "agent prompt": {"rc": 1, "stdout": '{"error":{"code":"agent_blocked"}}'},
+            "agent read": "Do you want to proceed?\n❯ 1. Yes\n"}
+    r = run(env, resp, "retire", "fixer")
+    assert r.returncode == 2, r.stderr
+    assert "waiting for the user" in r.stdout and "Do you want to proceed?" in r.stdout
     assert "pane close" not in herdr_verbs(env)
 
 
@@ -708,15 +735,142 @@ def test_ctx_fails_when_the_screen_shows_no_context_usage(env):
     assert r.returncode != 0 and r.stdout == "" and "no context usage on blog's screen" in r.stderr
 
 
-def test_prompt_warns_when_the_agent_has_not_reacted_after_60_seconds(env):
-    # Takes the real 60 s: the agent's state never changes, so orch polls until its limit, then says where to look.
-    r = run(env, {"agent get": agent_state("idle", 4)}, "prompt", "fixer", "anyone there?")
-    assert r.returncode == 0, r.stderr
-    assert r.stdout == "fixer: task sent\n"
-    assert ("warning: fixer has not reacted to the task after 60 s; check `herdr agent read fixer`"
-            in r.stderr), r.stderr
+def test_prompt_exits_3_when_the_agent_has_not_taken_the_task_after_60_seconds(env):
+    r = run(env, {"agent get": agent_state("idle", 4)}, "prompt", "fixer", "anyone there?",
+            extra=fast_clock(env))
+    assert r.returncode == 3, r.stderr
+    assert r.stdout == ""
+    assert "typed" in r.stderr and "not in the input box" in r.stderr, r.stderr
+    assert "herdr agent read fixer" in r.stderr and "again only if there is no trace of it" in r.stderr, r.stderr
     gets = [c for c in calls(env) if c["args"][:2] == ["agent", "get"]]
     assert len(gets) > 20  # polled the whole minute, every 0.5 s
+
+
+INPUT_EMPTY = "────────────────────────────\n❯\n────────────────────────────\n"
+
+
+def input_with(text):
+    return f"────────────────────────────\n❯ {text}\n────────────────────────────\n"
+
+
+def enter_keys(env):
+    return [c for c in calls(env) if c["args"][:2] == ["agent", "send-keys"]]
+
+
+def test_prompt_presses_enter_once_for_text_left_in_claudes_input_box(env):
+    text = "Please fix the login issue"
+    resp = {"agent get": agent_state("idle", 4), "agent read": input_with(text),
+            "after_enter": {"agent get": agent_state("working", 5), "agent read": INPUT_EMPTY}}
+    r = run(env, resp, "prompt", "fixer", text, extra=fast_clock(env))
+    assert (r.returncode, r.stdout) == (0, "fixer: task sent\n"), r.stderr
+    assert sent_prompts(env) == [text]
+    assert [c["args"] for c in enter_keys(env)] == [["agent", "send-keys", "fixer", "enter"]]
+
+
+def test_dispatch_exits_3_if_the_text_stays_in_the_input_box(env):
+    project = str(env["home"] / "code/proj")
+    resp = dispatch_responses(env, {"workspaces": []}, **{
+        "agent get": agent_state("idle", 4), "agent read": input_with("Fix the login issue")})
+    r = run(env, resp, "dispatch", "--project", project, "--name", "fixer", "--prompt", "Fix the login issue",
+            "--no-footer", extra=fast_clock(env))
+    assert r.returncode == 3 and r.stdout == "", (r.stdout, r.stderr)
+    assert "still in the input box" in r.stderr and "Press Enter in that pane" in r.stderr, r.stderr
+    assert "Do not send it again" in r.stderr, r.stderr
+    assert sent_prompts(env) == ["Fix the login issue"]
+    assert "pane close" not in herdr_verbs(env) and "agent stop" not in herdr_verbs(env)
+
+
+def test_dispatch_records_an_agent_when_the_task_was_not_confirmed(env):
+    project = str(env["home"] / "code/proj")
+    state = env["tmp"] / "state"
+    resp = dispatch_responses(env, {"workspaces": []}, **{
+        "agent get": agent_state("idle", 4), "agent read": input_with("Fix the login issue")})
+    r = run(env, resp, "dispatch", "--project", project, "--name", "fixer", "--prompt", "Fix the login issue",
+            "--no-footer", extra={**fast_clock(env), "ORCH_STATE_DIR": str(state)})
+    assert r.returncode == 3 and r.stdout == "", (r.stdout, r.stderr)
+    rows = (state / "dispatch.jsonl").read_text().splitlines()
+    assert [(row["name"], row["pane"]) for row in map(json.loads, rows)] == [("fixer", "w9:p1")]
+
+
+def test_prompt_does_not_press_enter_when_state_moves_and_input_is_empty(env):
+    resp = {"agent get": [agent_state("idle", 4), agent_state("working", 5)], "agent read": INPUT_EMPTY}
+    r = run(env, resp, "prompt", "fixer", "Fix the login issue", extra=fast_clock(env))
+    assert (r.returncode, r.stdout) == (0, "fixer: task sent\n"), r.stderr
+    assert enter_keys(env) == []
+
+
+def test_prompt_does_not_press_a_key_at_a_permission_box(env):
+    resp = {"agent get": [agent_state("idle", 4), agent_state("blocked", 5)],
+            "agent read": "Allow this action?\n❯ Yes\n  No\n"}
+    r = run(env, resp, "prompt", "fixer", "Fix the login issue", extra=fast_clock(env))
+    assert r.returncode == 3, r.stderr
+    assert sent_prompts(env) == ["Fix the login issue"] and enter_keys(env) == []
+
+
+def test_prompt_recognizes_folded_pasted_text(env):
+    text = "First line\nSecond line\nThird line\nFourth line"
+    resp = {"agent get": agent_state("idle", 4),
+            "agent read": input_with("[Pasted text #1 +30 lines]"),
+            "after_enter": {"agent get": agent_state("working", 5), "agent read": INPUT_EMPTY}}
+    r = run(env, resp, "prompt", "fixer", text, extra=fast_clock(env))
+    assert (r.returncode, r.stdout) == (0, "fixer: task sent\n"), r.stderr
+    assert sent_prompts(env) == [text] and len(enter_keys(env)) == 1
+
+
+def test_prompt_is_not_reported_sent_while_the_text_is_still_in_the_box_though_the_state_moved(env):
+    text = "Please fix the login issue"
+    resp = {"agent get": [agent_state("done", 4), agent_state("idle", 5)], "agent read": input_with(text),
+            "after_enter": {"agent get": agent_state("working", 6), "agent read": INPUT_EMPTY}}
+    r = run(env, resp, "prompt", "fixer", text, extra=fast_clock(env))
+    assert (r.returncode, r.stdout) == (0, "fixer: task sent\n"), r.stderr
+    assert sent_prompts(env) == [text] and len(enter_keys(env)) == 1
+
+
+def test_dispatch_says_the_task_was_not_sent_when_load_handover_was_not_taken(env):
+    # Real run without the skill linked: Claude printed "Unknown command: /load-handover" and its state never moved.
+    # The task itself was never typed, so the caller must not read "task was typed".
+    project = str(env["home"] / "code/proj")
+    resp = dispatch_responses(env, {"workspaces": []}, **{
+        "agent get": agent_state("idle", 4), "agent read": "Unknown command: /load-handover\n" + INPUT_EMPTY})
+    r = run(env, resp, "dispatch", "--project", project, "--name", "fixer", "--prompt", "Fix the login issue",
+            "--load-handover", "--no-footer", extra=fast_clock(env))
+    assert sent_prompts(env) == ["/load-handover"]
+    assert r.returncode != 0 and r.stdout == "", (r.stdout, r.stderr)
+    assert "/load-handover" in r.stderr and "task was typed" not in r.stderr, r.stderr
+
+
+def test_prompt_presses_enter_when_the_input_box_shows_the_session_name(env):
+    # Claude Code 2.1.345 after /rename: the session's name is drawn into the rule above the input box.
+    text = "Please fix the login issue"
+    box = f"──────────────────────────── my-session ─\n❯ {text}\n────────────────────────────\n"
+    resp = {"agent get": agent_state("idle", 4), "agent read": box,
+            "after_enter": {"agent get": agent_state("working", 5), "agent read": INPUT_EMPTY}}
+    r = run(env, resp, "prompt", "fixer", text, extra=fast_clock(env))
+    assert (r.returncode, r.stdout) == (0, "fixer: task sent\n"), r.stderr
+    assert sent_prompts(env) == [text] and len(enter_keys(env)) == 1
+
+
+def test_dispatch_exits_3_and_records_the_agent_when_herdr_fails_after_the_task_was_typed(env):
+    # Exit 1 with herdr's error reads as "nothing was sent", and the task gets dispatched twice.
+    project = str(env["home"] / "code/proj")
+    state = env["tmp"] / "state"
+    resp = dispatch_responses(env, {"workspaces": []}, **{
+        "agent get": [agent_state("idle", 4), {"rc": 1, "stdout": "connection reset"}]})
+    r = run(env, resp, "dispatch", "--project", project, "--name", "fixer", "--prompt", "Fix the login issue",
+            "--no-footer", extra={**fast_clock(env), "ORCH_STATE_DIR": str(state)})
+    assert r.returncode == 3 and "typed" in r.stderr, r.stderr
+    assert json.loads((state / "dispatch.jsonl").read_text())["name"] == "fixer"
+
+
+def test_dispatch_says_delivered_when_load_handover_is_still_running_after_the_wait(env):
+    project = str(env["home"] / "code/proj")
+    resp = dispatch_responses(env, {"workspaces": []}, **{
+        "agent get": [agent_state("idle", 1), agent_state("working", 2)]})
+    r = run(env, resp, "dispatch", "--project", project, "--name", "fixer", "--prompt", "Fix the login issue",
+            "--load-handover", "--no-footer", extra=fast_clock(env))
+    assert r.returncode == 0, r.stderr
+    assert r.stdout == "fixer (claude) in w9:p1: delivered while it was working\n"
+    assert "sending the task now anyway" in r.stderr, r.stderr
 
 
 def test_retire_on_an_unknown_machine_says_so_without_a_traceback(env):
@@ -930,12 +1084,17 @@ STATEFUL_HERDR = textwrap.dedent("""\
         if verb == "tab create":
             return {"tab": {}, "root_pane": new_pane(s, opt("--workspace"))}
         if verb == "agent start":
-            s["agents"][inner[2]] = {"agent_status": "idle", "state_change_seq": 1, "screen": "❯\\n"}
+            s["agents"][inner[2]] = {"agent_status": "idle", "state_change_seq": 1, "screen": "❯\\n",
+                                     "started_here": True}
             return {}
         agent = s["agents"].get(inner[2]) if len(inner) > 2 else None
         if verb == "agent prompt":
             agent["state_change_seq"] += 1
-            agent["screen"] = agent.get("after_prompt", agent["screen"])
+            if agent.get("started_here"):
+                agent["agent_status"] = "working"
+                agent["screen"] = "────────────────────────────\\n❯\\n────────────────────────────\\n"
+            else:
+                agent["screen"] = agent.get("after_prompt", agent["screen"])
             return {}
         if verb == "agent get":
             return {"agent": {k: agent[k] for k in ("agent_status", "state_change_seq")}}

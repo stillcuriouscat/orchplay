@@ -184,20 +184,78 @@ def accept_trust(name, pane, kind, project):
     herdr("agent", "send-keys", name, "down", "enter")
 
 
-def send_task(name, prompt, timeout_s=60, before=None):
+# A renamed session has its name drawn into the rule above the input box.
+CLAUDE_RULE = re.compile(r"^\s*[─━-]{8,}(?: [^─━]+ [─━]+)?\s*$")
+
+
+class NotTaken(Exception):
+    """Claude's task was typed, but was not seen taken before the deadline."""
+
+
+def claude_input_box(screen):
+    """Text between Claude's last two rules; None means no input box is visible."""
+    rows = screen.splitlines()
+    rules = [i for i, row in enumerate(rows) if CLAUDE_RULE.match(row)]
+    if len(rules) < 2:
+        return None
+    box = rows[rules[-2] + 1:rules[-1]]
+    if not box or not box[0].lstrip().startswith("❯"):
+        return None
+    return re.sub(r"\s+", "", "".join(box)).removeprefix("❯")
+
+
+def claude_input_holds(box, prompt):
+    if box is None:
+        return False
+    folded = len(prompt) > 800 or prompt.count("\n") > 2
+    tail = re.sub(r"\s+", "", prompt)[-24:]
+    return bool(tail and tail in box) or (folded and "[Pastedtext#" in box)
+
+
+def confirm_claude_task(name, prompt, before, timeout_s):
+    """Press only Enter for text still in the input box; never type a second copy."""
+    deadline = time.monotonic() + timeout_s
+    next_enter = time.monotonic() + 10  # herdr has already pressed the first Enter
+    held = False
+    while time.monotonic() < deadline:
+        # The task is typed already: a herdr call that fails now must not end in exit 1, which reads as "not sent".
+        with contextlib.suppress(HerdrError):
+            info = agent_info(name)
+            if info["agent_status"] != "blocked":
+                box = claude_input_box(herdr("agent", "read", name, "--source", "visible", "--lines", "60"))
+                held = claude_input_holds(box, prompt)
+                moved = info["state_change_seq"] != before
+                if moved and not held and (box is not None or info["agent_status"] == "working"
+                                           or (info.get("completion_seq") or 0) > before):
+                    return "task sent"
+                if held and info["agent_status"] in ("idle", "done") and time.monotonic() >= next_enter:
+                    herdr("agent", "send-keys", name, "enter")
+                    next_enter = time.monotonic() + 10
+        time.sleep(0.5)
+    if held:
+        raise NotTaken(f"{name}: the task was typed and is still in the input box after {timeout_s} s. "
+                       "Press Enter in that pane. Do not send it again.")
+    raise NotTaken(f"{name}: the task was typed, but it was not seen taken within {timeout_s} s, and it is not in "
+                   f"the input box. Check `{' '.join(herdr_cmd('agent', 'read', name))}`, and send it again only if "
+                   "there is no trace of it there.")
+
+
+def send_task(name, prompt, timeout_s=60, before=None, confirm=False, info=None):
     """Submit a task and return once the agent has reacted to it.
 
     Right after submission the agent still shows its previous state (idle, or "done" from the last
     turn), so waiting on a status alone returns at once. A new state_change_seq proves it moved.
     """
     if before is None:
-        info = agent_info(name)
+        info = info or agent_info(name)
         if info["agent_status"] == "working":
             # Claude Code takes a message typed during a turn into that turn; the state will not change for it.
             herdr("agent", "prompt", name, prompt)
             return "delivered while it was working"
         before = info["state_change_seq"]
     herdr("agent", "prompt", name, prompt)
+    if confirm:
+        return confirm_claude_task(name, prompt, before, timeout_s)
     deadline = time.monotonic() + timeout_s
     while time.monotonic() < deadline:
         if herdr("agent", "get", name)["agent"]["state_change_seq"] != before:
@@ -209,16 +267,24 @@ def send_task(name, prompt, timeout_s=60, before=None):
 
 
 def cmd_prompt(a):
-    print(f"{a.name}: {send_task(a.name, a.text)}")
+    info = agent_info(a.name)
+    try:
+        outcome = send_task(a.name, a.text, confirm=info.get("agent") == "claude", info=info)
+    except NotTaken as e:
+        print(e, file=sys.stderr)
+        raise SystemExit(3)
+    print(f"{a.name}: {outcome}")
 
 
 # Claude can run a skill such as /load-handover as a background agent ("◯ load-handover  Reading …" under the input
-# box) while the main turn looks idle; one such run took over 15 minutes.
+# box) while the main turn looks idle.
 BACKGROUND_AGENT_ROW = re.compile(r"^\s*◯ \S+ ", re.M)
-LOAD_HANDOVER_TIMEOUT = 3600
+# The load-handover in this repository takes seconds. A slower one of your own is waited for this long; then the task
+# is sent anyway and may reach the agent before the reading is done (one background run took over 15 minutes).
+LOAD_HANDOVER_TIMEOUT = 300
 
 
-def wait_settled(name, timeout_s):
+def wait_settled(name, timeout_s, what="the agent to settle", then=""):
     """Until the agent is idle, done or blocked with no background agent of its own still running."""
     deadline = time.monotonic() + timeout_s
     while time.monotonic() < deadline:
@@ -229,7 +295,7 @@ def wait_settled(name, timeout_s):
             if not BACKGROUND_AGENT_ROW.search(screen) and not BACKGROUND_WAIT.search(screen):
                 return
         time.sleep(2)
-    print(f"warning: {name} still busy after {timeout_s} s", file=sys.stderr)
+    print(f"warning: timed out after {timeout_s} s waiting for {what} on {name}{then}", file=sys.stderr)
 
 
 def normalize_remote_path(path):
@@ -281,14 +347,27 @@ def cmd_dispatch(a):
             sys.exit(f"agent start failed: {(started.stderr or started.stdout).strip()}")
         accept_trust(a.name, pane, a.kind, project)
         herdr("agent", "wait", a.name, "--until", "idle", "--timeout", "60000")
-    if a.load_handover:
-        send_task(a.name, skill_command(a.kind, "load-handover"))
-        wait_settled(a.name, LOAD_HANDOVER_TIMEOUT)
-        if agent_status(a.name) == "blocked":
-            # /load-handover ends by asking what to do next; the task below is the answer, so dismiss the question.
-            herdr("agent", "send-keys", a.name, "esc")
-            wait_settled(a.name, 60)
-    send_task(a.name, prompt)
+    try:
+        if a.load_handover:
+            try:
+                send_task(a.name, skill_command(a.kind, "load-handover"), confirm=a.kind == "claude")
+            except NotTaken:
+                orch = f"orch --machine {MACHINE}" if MACHINE else "orch"
+                raise NotTaken(
+                    f"{a.name}: /load-handover was not seen taken, so the task was not sent. Check that the "
+                    f"load-handover skill is linked where the agent runs, and look at the screen with "
+                    f"`{' '.join(herdr_cmd('agent', 'read', a.name))}`. Then send the task with "
+                    f"`{orch} prompt {a.name} \"<task>\"`.") from None
+            wait_settled(a.name, LOAD_HANDOVER_TIMEOUT, "/load-handover to finish", "; sending the task now anyway")
+            if agent_status(a.name) == "blocked":
+                # /load-handover ends by asking what to do next; the task below is the answer, so dismiss the question.
+                herdr("agent", "send-keys", a.name, "esc")
+                wait_settled(a.name, 60, "the agent to settle after /load-handover")
+        outcome = send_task(a.name, prompt, confirm=a.kind == "claude")
+    except NotTaken as e:
+        unconfirmed = e
+    else:
+        unconfirmed = None
     STATE_DIR.mkdir(parents=True, exist_ok=True)
     with open(STATE_DIR / "dispatch.jsonl", "a") as f:
         f.write(json.dumps({
@@ -297,7 +376,10 @@ def cmd_dispatch(a):
             "project": project,
             "task": prompt.splitlines()[0][:200],
         }, ensure_ascii=False) + "\n")
-    print(f"{a.name} ({a.kind}) in {pane}: task sent")
+    if unconfirmed:
+        print(unconfirmed, file=sys.stderr)
+        raise SystemExit(3)
+    print(f"{a.name} ({a.kind}) in {pane}: {outcome}")
 
 
 def final_summary(screen, lines):
@@ -480,10 +562,19 @@ def newest_handover(project, since):
     return out.splitlines()[-1] if out else None
 
 
+def keep_open_blocked(name, when=""):
+    """retire: the agent is waiting for the user. Show what it asks, leave it open, exit 2."""
+    print(f"{name} is waiting for the user{when}; it stays open:")
+    print(herdr("agent", "read", name, "--source", "visible", "--lines", "40"))
+    sys.exit(2)
+
+
 def cmd_retire(a):
     info = agent_info(a.name)
     if info["agent_status"] == "working":
         sys.exit(f"{a.name} is still working; retire it after it settles")
+    if info["agent_status"] == "blocked":
+        keep_open_blocked(a.name)  # herdr refuses to type into a question, so /handoff cannot be sent
     # Only a file written after this moment is this agent's handoff: an older one may be another agent's in the same
     # project (`orch retire a; orch retire b`), and taking it would close an agent that wrote none.
     started = time.time()
@@ -494,10 +585,8 @@ def cmd_retire(a):
         # /handoff writes the file first and goes on (commits, cleanup); a pane closed now loses that work.
         sys.exit(f"{a.name} is still working {a.timeout} s after /handoff; it stays open, retire it after it settles")
     if status == "blocked":
-        # /handoff asks the user before touching global memory or permissions.
-        print(f"{a.name} is waiting for the user during /handoff; it stays open:")
-        print(herdr("agent", "read", a.name, "--source", "visible", "--lines", "40"))
-        sys.exit(2)
+        # A permission prompt, or a question the handoff skill asks.
+        keep_open_blocked(a.name, " during /handoff")
     handover = newest_handover(info["cwd"], started)
     if not handover:
         sys.exit(f"no new handoff file under {info['cwd']}/handoffs; {a.name} stays open")

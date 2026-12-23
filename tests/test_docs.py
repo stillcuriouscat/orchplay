@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from test_orch import FAKE_CMD
+from test_orch import FAKE_CMD, calls, env, fresh_handover, lifecycle_agent, run  # noqa: F401 (env is a fixture)
 from test_slack_dm import FakeSlack
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -303,3 +303,31 @@ def test_docs_parse(doc):
     for var, name in (("O", "orch"), ("S", "slack-dm")):
         for rest in invocations(text(doc), var, name):
             parse(rest, {"--machine", "--channel", "--as"})
+
+
+def test_readme_links_every_skill_orch_runs_and_each_one_has_front_matter():
+    links = re.findall(r"ln -sT ~/code/orchplay/(\S+) ~/\.claude/skills/(\S+)", text(README))
+    assert all(source == name for source, name in links), links
+    linked = {name for _, name in links}
+    assert linked == {p.parent.name for p in ROOT.glob("*/SKILL.md")}
+    assert set(re.findall(r'skill_command\([^)]*, "([\w-]+)"\)', text(ORCH))) <= linked
+    for name in linked:
+        front = re.match(r"---\n(.*?)\n---\n", text(ROOT / name / "SKILL.md"), re.S)
+        assert front, f"{name}: no front matter"
+        fields = dict(line.split(": ", 1) for line in front.group(1).splitlines())
+        assert fields["name"] == name and fields["description"]
+        for key, value in fields.items():
+            assert value[0] in "\"'" or (": " not in value and " #" not in value), \
+                f"{name}: {key}: unquoted, ': ' breaks YAML and ' #' starts a comment that cuts the value off"
+
+
+def test_orch_retire_finds_a_handoff_named_the_way_the_handoff_skill_says(env):
+    project = env["home"] / "code/proj"
+    command = next(l for l in code_lines(text(ROOT / "handoff/SKILL.md")) if l.startswith("date +"))
+    name = subprocess.run(["bash", "-c", command], capture_output=True, text=True, check=True).stdout.strip()
+    handoff = fresh_handover(project, name=name)
+    agents = [lifecycle_agent(env, s, n, str(project)) for s, n in [("done", 3), ("working", 4), ("done", 5)]]
+    r = run(env, {"agent get": agents}, "retire", "fixer")
+    assert r.returncode == 0, r.stderr
+    assert str(handoff) in r.stdout
+    assert calls(env)[-1]["args"] == ["pane", "close", "w9:p1"]

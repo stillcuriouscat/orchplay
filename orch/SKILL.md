@@ -34,14 +34,15 @@ Rule: **one new agent per new piece of work.** When an agent is done:
 
 - Whether work is related is the orchestrator's call; the script only does the fixed steps.
 - `retire` is careful:
-  - It refuses an agent that is still working.
+  - It refuses an agent that is still working. For one that already waits for the user it prints the screen, leaves
+    it open and exits 2.
   - When `/handoff` needs the user's approval (global memory or permissions), the agent stops at the question.
     `retire` then exits 2, leaves the agent open and prints its screen: pass the question on to the user.
   - Without a new `handoffs/HANDOVER_*.md` from this run it also leaves the agent open.
-- `retire` and `--load-handover` run the skills `handoff` and `load-handover`, which you provide: `handoff` must
-  write `handoffs/HANDOVER_*.md` in the project. omp runs them as `/skill:handoff` and `/skill:load-handover` (omp's
-  own `/handoff` only compacts the session in place and writes no file). Codex has no way to run them yet; the script
-  refuses, and you handle that agent by hand.
+- `retire` and `--load-handover` run the skills `handoff` and `load-handover`, which are in this repository next to
+  `orch/`. `handoff` writes `handoffs/HANDOVER_*.md` in the project. omp runs them as `/skill:handoff` and
+  `/skill:load-handover` (omp's own `/handoff` only compacts the session in place and writes no file). Codex has no
+  way to run them yet; the script refuses, and you handle that agent by hand.
 - Retire only the agents you dispatched (they are in `dispatch.jsonl`); touch other agents only when the user says so.
 
 ## What dispatch does
@@ -56,16 +57,23 @@ Rule: **one new agent per new piece of work.** When an agent is done:
    `ORCH_TRUSTED_DIRS` (default `~/code`); anywhere else it stops for a human.
 4. Sends the task with a rules footer appended (`prompts/footer.txt`, or the file in `ORCH_FOOTER_FILE`). Leave it
    out with `--no-footer`.
-5. Returns only when the agent has really started, then appends a line to `dispatch.jsonl` in the state directory
-   (default `~/.local/state/orchestrator/`).
+5. Adds the agent to `dispatch.jsonl` after sending the task, or after typing a Claude Code message that it could not
+   confirm (exit code 3). The agent stays open on exit code 3 and is still listed in `dispatch.jsonl`. The error says
+   which case it is:
+   - The task is still in the input box: press Enter in that pane. Do not send it again.
+   - It is not in the input box: read the screen with `herdr agent read <name>`, and send the task again only if there
+     is no trace of it there. A command that Claude handles itself, such as `/rename`, also ends with exit code 3.
+   - `/load-handover` was not taken: the task was not sent. Check that the skill is linked, then use `orch prompt`.
 
-## Pitfalls (all found in real runs)
+## Pitfalls
 
 - **Right after a prompt, the agent still shows its previous state** (idle, or done from the last turn). A
   `herdr agent wait` at that moment returns at once, and `collect` gets the old answer. `orch dispatch/prompt` wait
   until `state_change_seq` changes, so send follow-ups with `orch prompt`, not a bare `herdr agent prompt`.
 - A follow-up to an agent that is working goes into its current turn, and its state does not change for it. So
   `orch prompt` sends it without waiting and prints "delivered while it was working".
+- If Claude leaves the task in its input box, `orch dispatch/prompt` presses Enter again. It never types the task twice.
+  At 60 seconds without proof that Claude took it, the command exits 3. Check `herdr agent read <name>`.
 - `collect` reads the last 400 rows and keeps only what is between the last prompt and the input box. On a short
   transcript the last rows are blank, so reading only the last N rows finds nothing.
 - A read can leave Claude Code's view scrolled up (`N new messages (ctrl+End) ↓` above the input box); then every
@@ -76,8 +84,8 @@ Rule: **one new agent per new piece of work.** When an agent is done:
 - On a flaky network Claude ends a turn early with "API Error: Connection lost mid-response", and Herdr shows done.
   `collect` then sends "continue from where it stopped" (`prompts/resume.txt`), at most 3 times.
 - Claude can run `/load-handover` as a background agent (`◯ load-handover  Reading …` under the input box) while
-  the main screen looks idle. `dispatch --load-handover` waits until that row is gone (at most an hour) before it
-  sends the task.
+  the main screen looks idle. `dispatch --load-handover` waits until that row is gone before it sends the task. After
+  5 minutes it sends the task anyway.
 - `collect --slack` posts each summary as a code block to `ORCH_SLACK_CHANNEL` (default `#orchestrator`) with the
   slack-dm skill.
 - An agent saying it is done is not proof. Check the result yourself before you report: service state, git log, curl.

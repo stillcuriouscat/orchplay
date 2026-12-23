@@ -3,6 +3,12 @@
 What the error messages mean and what to do. Each message is quoted as the scripts print it; `<...>` stands for the
 part that changes.
 
+## Install
+
+| Message | Cause and fix |
+|---|---|
+| `ln: failed to create symbolic link '<path>': File exists` | You already have a skill with that name. To keep your own `handoff` or `load-handover`, leave out its line. Your `handoff` must write `handoffs/HANDOVER_*.md` in the project and ask no questions. Your `load-handover` must read that file and finish within 5 minutes; after that `orch` sends the task anyway. |
+
 ## slack-dm
 
 Errors from `slack_dm.py` come from the machine that runs it: yours, or `SLACK_DM_HOST` when that is set. Settings
@@ -19,7 +25,7 @@ named here are read on that machine.
 | `<Slack's error>` then `#<n> may have been posted; the next message is #<n+1>` | Slack's answer to a post or upload did not arrive (timeout, dropped connection, a 5xx). Slack may have posted it, so its number is not given out again. Look in the channel before resending. |
 | `<method>: missing_scope` | The Slack app lacks a scope; compare it with the manifest in the README and reinstall the app. |
 | `<method>: invalid_auth` / `not_authed` | The token is wrong or was revoked. |
-| `<method>: ratelimited` | Slack's rate limit (HTTP 429). Poll less often (`watch --interval`). |
+| `<method>: ratelimited` | Slack's rate limit (HTTP 429). Poll less often (`watch --interval`). An app that you distribute to other workspaces without a Slack Marketplace listing may read a channel only once a minute, 15 messages at a time; an app installed only in your own workspace can poll every 30 s. |
 | `<method>: HTTP <code> <reason>`, `file upload: HTTP <code> <reason>` | Slack answered with an HTTP error and no Slack error name. A 5xx is Slack's side; try again later. |
 | `<method>: <network error>` (e.g. `timed out`, `[Errno -2] Name or service not known`) | No answer from Slack: check the network of the machine that runs `slack_dm.py`. |
 | `the bot is not in #<name>; ...` | `--channel '#name'` names a channel the bot is not a member of. `slack-dm channels` lists the ones it is in. |
@@ -46,15 +52,19 @@ message sent or received.
 | `--project must be an absolute path on the target machine` | With `--machine`, `--project` is a path on that machine and is not resolved locally. |
 | `--model/--effort only map to claude flags; ...` | For Codex or omp, pass their own flags with `--agent-arg`. |
 | `agent start failed: <message>` | Herdr could not start the agent in the new pane: is the agent installed there? The pane stays open. |
-| `<name> asks to trust <dir>; answer it by hand in pane <pane>` | The project is outside `ORCH_TRUSTED_DIRS`, or the agent is not Claude Code. Answer the question in that pane, or add the directory to `ORCH_TRUSTED_DIRS`. |
+| `<name> asks to trust <dir>; answer it by hand in pane <pane>` | The project is outside `ORCH_TRUSTED_DIRS`, or the agent is not Claude Code. Answer the question in that pane, or add the directory to `ORCH_TRUSTED_DIRS`. With `--machine`, `~` in that setting matches `/home/<user>` only. |
 | `<name> is blocked at startup on something other than folder trust; ...` | The agent asks something at startup that orch does not answer. Look at it with `herdr pane read <pane>`. |
 | `no known way to run the <skill> skill in <kind>; ...` | `--load-handover` and `retire` work for Claude Code and omp only. |
 | `warning: <name> has not reacted to the task after 60 s; ...` | The task was typed but the agent's state did not change. Check the agent with `herdr agent read <name>`. |
-| `no context usage on <name>'s screen` | `ctx` did not find a context-usage line; the agent's status line may be off or have a new layout. |
+| `<name>: the task was typed and is still in the input box ...` (exit code 3) | Claude Code did not take it. The agent stays open. Press Enter in that pane. Do not send the task again. |
+| `<name>: the task was typed, but it was not seen taken ..., and it is not in the input box ...` (exit code 3) | The agent stays open. Check `herdr agent read <name>`, and send the task again only if there is no trace of it there. A command that Claude handles itself, such as `/rename`, ends this way too. |
+| `<name>: /load-handover was not seen taken, so the task was not sent. ...` (exit code 3) | Check that `load-handover` is linked into `~/.claude/skills/` on the machine where the agent runs (README, Install) and look at the agent's screen. Then send the task with `orch prompt <name> "..."`. `orch prompt` does not add the rules footer. |
+| `no context usage on <name>'s screen` | `ctx` did not find a context-usage line; the agent's status line may be off or have a new layout. `orch` reads the agents' screens, so an update of Claude Code or omp that changes the screen can break `ctx` and `collect`. |
 | `<name> is still working; retire it after it settles` | `retire` only closes settled agents. |
 | `<name> is still working <n> s after /handoff; it stays open, ...` | `/handoff` was still running when `retire --timeout` ran out (default 900 s); it may have written the file and still be committing. Let it finish, then retire again, or give a longer `--timeout`. |
+| `<name> is waiting for the user; it stays open:` (exit code 2) | The agent already stood at a question, such as a permission prompt, when you retired it. Answer it in the pane, let it finish, then retire again. |
 | `<name> is waiting for the user during /handoff; it stays open:` (exit code 2) | `/handoff` asks a question; answer it in the pane, then retire again. |
-| `no new handoff file under <dir>/handoffs; <name> stays open` | Your `handoff` skill did not write `handoffs/HANDOVER_*.md` in the project after `retire` sent it. A file written before that (another agent's, or an earlier one) does not count. With `--machine`, the file's time is compared with this machine's clock, so the two clocks must agree (NTP). |
+| `no new handoff file under <dir>/handoffs; <name> stays open` | The `handoff` skill did not write `handoffs/HANDOVER_*.md` in the project after `retire` sent it. Check that the skill is linked into `~/.claude/skills/` (README, Install). A file written before that (another agent's, or an earlier one) does not count. With `--machine`, the file's time is compared with this machine's clock, so the two clocks must agree (NTP). |
 | `<name>: herdr <verb> failed: <herdr's message>` (from `collect`) | Herdr could not answer for that agent: a typo in the name, or its pane was closed. The other agents' summaries are still printed; `collect` then ends with `<n> of <m> agents not collected` and exit code 1. `herdr agent list` shows the names. |
 | `posting <name>'s summary to <channel> failed: <slack-dm's message>` | `collect --slack` could not post that summary; the message is slack-dm's own (see the slack-dm table above). Every summary is still printed. |
 | `<n> of <m> summaries not posted to <channel>` (exit code 1) | The last line after one or more failed posts above. Fix the cause, then post again with `orch collect ... --slack`. |

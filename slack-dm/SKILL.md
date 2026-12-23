@@ -1,6 +1,6 @@
 ---
 name: slack-dm
-description: Report to the user over Slack and read their replies while they are away from the computer, in the bot's DM or in a channel of its own per agent; can start hours later and listen until a set time. Use when the user says they are leaving or away ("find me on Slack", "talk to me on Slack", "connect to Slack in X hours", "report in channel #X"). Works for agents other than Claude Code too.
+description: 'Report to the user over Slack and read their replies while they are away from the computer, in the bot''s DM or in a channel of its own per agent; can start hours later and listen until a set time. Use when the user says they are leaving or away ("find me on Slack", "talk to me on Slack", "connect to Slack in X hours", "report in channel #X"). Works for agents other than Claude Code too.'
 ---
 
 # slack-dm: talk to the user over Slack
