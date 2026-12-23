@@ -191,7 +191,12 @@ orchplay 只装在你的机器上：每次调用时，外层脚本通过 ssh 把
    ~/.claude/skills/orch/orch dispatch --project ~/code/orchestrator --name orchestrator --no-footer \
      --prompt "Read CLAUDE.md, then post an online message to #orchestrator."
    ```
-5. 装上例行事项：运行 `crontab -e`，加上 [`orchestrator/crontab.example`](../../../orchestrator/crontab.example) 里的几行，把 `/path/to/checkout` 换成你克隆的绝对路径（例如 `/home/you/code/orchplay`）。`orch-tick` 的日志在 `~/.local/state/orchestrator/tick.log`。
+5. 装上例行事项（周一到周五 09:50、14:00、21:30）：
+   ```bash
+   (crontab -l 2>/dev/null; sed "s|/path/to/checkout|$HOME/code/orchplay|" \
+     ~/code/orchplay/orchestrator/crontab.example) | crontab -
+   ```
+   `orch-tick` 的日志在 `~/.local/state/orchestrator/tick.log`。
 6. `orch retire` 关掉一个 agent 之前，agent 会在项目里写一份交接文件 `handoffs/HANDOVER_<时间>.md`。不想让这些文件进 git，就把 `handoffs/` 加进那个项目的 `.gitignore`。
 
 ### orch 的设置

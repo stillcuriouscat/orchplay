@@ -1,5 +1,5 @@
 # Weekday routines for the orchestrator agent (see CLAUDE.template.md, "Routines").
-# Install with `crontab -e`; replace /path/to/checkout with where you cloned this repository.
+# Step 5 of the README installs these lines; /path/to/checkout stands for where you cloned this repository.
 # orch-tick sends "[Routine] <name> (<date>)" to the Herdr agent named in ORCH_AGENT (default: orchestrator).
 50 9 * * 1-5  /path/to/checkout/orchestrator/bin/orch-tick start
 0 14 * * 1-5  /path/to/checkout/orchestrator/bin/orch-tick midday

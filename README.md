@@ -212,10 +212,12 @@ The default paths follow `XDG_CONFIG_HOME` and `XDG_STATE_HOME` when those are s
    ~/.claude/skills/orch/orch dispatch --project ~/code/orchestrator --name orchestrator --no-footer \
      --prompt "Read CLAUDE.md, then post an online message to #orchestrator."
    ```
-5. Install the routines: `crontab -e` and add the lines from
-   [`orchestrator/crontab.example`](orchestrator/crontab.example), with `/path/to/checkout` replaced by the
-   absolute path of your clone (for example `/home/you/code/orchplay`). `orch-tick` logs to
-   `~/.local/state/orchestrator/tick.log`.
+5. Install the routines (09:50, 14:00 and 21:30, Monday to Friday):
+   ```bash
+   (crontab -l 2>/dev/null; sed "s|/path/to/checkout|$HOME/code/orchplay|" \
+     ~/code/orchplay/orchestrator/crontab.example) | crontab -
+   ```
+   `orch-tick` logs to `~/.local/state/orchestrator/tick.log`.
 6. Before `orch retire` closes an agent, the agent writes a handoff file, `handoffs/HANDOVER_<time>.md`, in its
    project. To keep these files out of git, add `handoffs/` to the project's `.gitignore`.
 

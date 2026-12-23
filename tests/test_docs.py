@@ -220,6 +220,24 @@ def test_the_orchestrator_guide_works_as_copied():
     assert re.findall(r"[`']<[^<>\n]*>[`' )]", text(ROOT / "orchestrator/CLAUDE.template.md")) == []
 
 
+def test_readme_command_that_installs_the_routines_works_as_written(tmp_path):
+    step5 = text(README).split("5. Install the routines", 1)[1].split("```bash\n", 1)[1].split("```", 1)[0]
+    home, bin_dir, table = tmp_path / "home", tmp_path / "bin", tmp_path / "crontab"
+    (home / "code").mkdir(parents=True)
+    (home / "code/orchplay").symlink_to(ROOT)
+    bin_dir.mkdir()
+    (bin_dir / "crontab").write_text(f'#!/bin/sh\nif [ "$1" = -l ]; then cat {table}; else cat > {table}.new && '
+                                     f'mv {table}.new {table}; fi\n')
+    (bin_dir / "crontab").chmod(0o755)
+    table.write_text("0 3 * * * /usr/bin/true\n")  # what the user already had stays
+    r = subprocess.run(["bash", "-c", step5], capture_output=True, text=True, timeout=30,
+                       env={"HOME": str(home), "PATH": f"{bin_dir}:/usr/bin:/bin"})
+    assert r.returncode == 0, r.stderr
+    lines = [l for l in table.read_text().splitlines() if l and not l.startswith("#")]
+    assert lines[0] == "0 3 * * * /usr/bin/true" and len(lines) == 4
+    assert [l.split()[5] for l in lines[1:]] == [f"{home}/code/orchplay/orchestrator/bin/orch-tick"] * 3
+
+
 def bash_block_after(doc, heading):
     """The first ```bash block after the line `heading`."""
     rest = doc.split("\n" + heading + "\n", 1)[1]
