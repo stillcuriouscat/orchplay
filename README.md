@@ -205,7 +205,7 @@ The default paths follow `XDG_CONFIG_HOME` and `XDG_STATE_HOME` when those are s
    mkdir -p ~/code/orchestrator
    cp ~/code/orchplay/orchestrator/CLAUDE.template.md ~/code/orchestrator/CLAUDE.md
    ```
-   Fill in the `<placeholders>` and delete what you do not need.
+   It works as it is. Write your own standards into it when you like.
 3. In Slack, create `#orchestrator` and invite the bot.
 4. Start the orchestrator in Herdr under the agent name `orchestrator`, for example:
    ```bash

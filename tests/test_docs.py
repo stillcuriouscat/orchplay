@@ -215,6 +215,11 @@ def test_crontab_example_matches_the_routines_table_and_its_script_exists():
     assert "/path/to/checkout" in text(README)  # the README tells what to replace it with
 
 
+def test_the_orchestrator_guide_works_as_copied():
+    # The README says to copy the template and start: a `<placeholder>` left in it would reach the agent as is.
+    assert re.findall(r"[`']<[^<>\n]*>[`' )]", text(ROOT / "orchestrator/CLAUDE.template.md")) == []
+
+
 def bash_block_after(doc, heading):
     """The first ```bash block after the line `heading`."""
     rest = doc.split("\n" + heading + "\n", 1)[1]

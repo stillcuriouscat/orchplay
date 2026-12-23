@@ -184,7 +184,7 @@ orchplay 只装在你的机器上：每次调用时，外层脚本通过 ssh 把
    mkdir -p ~/code/orchestrator
    cp ~/code/orchplay/orchestrator/CLAUDE.template.md ~/code/orchestrator/CLAUDE.md
    ```
-   填好 `<占位符>`，删掉你不需要的部分。
+   这份指南原样就能用。以后想写自己的标准，直接写进去。
 3. 在 Slack 里建 `#orchestrator` 频道，邀请 bot。
 4. 在 Herdr 里启动总管，agent 名字用 `orchestrator`，例如：
    ```bash
