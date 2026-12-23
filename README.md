@@ -6,9 +6,7 @@ it hands the next tasks to Claude Code, Codex and omp agents, follows up, gives 
 finished work before you see it, sending back what falls short. Only the decisions that are yours reach you, on
 **Slack**, numbered, so that you answer them from your phone in one line.
 
-[![orchplay demo, 20 seconds: the orchestrator hands a task to an omp agent in Herdr, checks the finished work, and asks on Slack only when a decision is yours](docs/orchplay-demo.gif)](https://github.com/user-attachments/assets/9b56f83c-a0ac-4d7b-bfef-6ec2844f73f3)
-
-*Click the animation for the full 88-second video.*
+![orchplay demo, 20 seconds: the orchestrator hands a task to an omp agent in Herdr, checks the finished work, and asks on Slack only when a decision is yours](docs/orchplay-demo.gif)
 
 ## Who it is for
 
