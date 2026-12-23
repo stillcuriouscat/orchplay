@@ -1,9 +1,10 @@
 # orchplay
 
 **One agent manages your coding agents, so you do not have to babysit them.** You talk only to the **orchestrator**,
-a Claude Code agent in [Herdr](https://herdr.dev/tui/). Three times a workday it wakes up and goes through your projects:
-it hands the next tasks to Claude Code, Codex and omp agents, follows up, gives stuck agents a push, and checks
-finished work before you see it, sending back what falls short. Only the decisions that are yours reach you, on
+a Claude Code agent in [Herdr TUI](https://herdr.dev/tui/) (the terminal program, not the Herdr desktop app). Three
+times a workday it wakes up and goes through your projects: it hands the next tasks to Claude Code, Codex and omp
+agents, follows up, gives stuck agents a push, and checks finished work before you see it, sending back what falls
+short. Only the decisions that are yours reach you, on
 **Slack**, numbered, so that you answer them from your phone in one line.
 
 ![orchplay demo, 20 seconds: the orchestrator hands a task to an omp agent in Herdr, checks the finished work, and asks on Slack only when a decision is yours](docs/orchplay-demo.gif)

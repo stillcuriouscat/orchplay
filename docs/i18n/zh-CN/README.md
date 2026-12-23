@@ -2,7 +2,7 @@
 
 > 这是 [README.md](../../../README.md) 的中文版，供作者自己检查用。两份不一样时，以英文版为准。命令里的注释保留英文。
 
-**让一个 agent 管你的编程 agent，你就不用守着它们。** 你只和**总管**（orchestrator）说话。总管是一个在 [Herdr](https://herdr.dev/tui/) 里运行的 Claude Code agent。它每个工作日醒来三次，看一遍你的项目：把下一件活派给 Claude Code、Codex 和 omp，跟进，推一把卡住的 agent，在你看到之前先检查做完的活，不够好的退回去。只有该你决定的事才会到你这里，发在 **Slack** 上，带编号，你在手机上回一行就行。
+**让一个 agent 管你的编程 agent，你就不用守着它们。** 你只和**总管**（orchestrator）说话。总管是一个在 [Herdr TUI](https://herdr.dev/tui/)（终端程序，不是 Herdr 桌面版）里运行的 Claude Code agent。它每个工作日醒来三次，看一遍你的项目：把下一件活派给 Claude Code、Codex 和 omp，跟进，推一把卡住的 agent，在你看到之前先检查做完的活，不够好的退回去。只有该你决定的事才会到你这里，发在 **Slack** 上，带编号，你在手机上回一行就行。
 
 ![orchplay 演示，20 秒：总管在 Herdr 里把一件活派给 omp agent，检查做完的活，只有该你决定时才在 Slack 上问](../../orchplay-demo.gif)
 

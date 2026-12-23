@@ -1199,6 +1199,7 @@ def test_without_herdr_on_path_orch_says_so_without_a_traceback(env):
     r = run(env, {}, "status", extra={"PATH": f'{env["fake"] / "bin"}:{pybin}:/usr/bin:/bin'})
     assert r.returncode == 1
     assert "herdr not found on PATH" in r.stderr and "Traceback" not in r.stderr
+    assert "desktop app" in r.stderr  # it has no `herdr` command, so whoever installed it lands here
 
 
 def test_dispatch_with_a_missing_prompt_file_names_the_file(env):
