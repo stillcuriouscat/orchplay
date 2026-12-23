@@ -1,7 +1,7 @@
 # orchplay
 
 **One agent manages your coding agents, so you do not have to babysit them.** You talk only to the **orchestrator**,
-a Claude Code agent in [Herdr](https://herdr.dev). Three times a workday it wakes up and goes through your projects:
+a Claude Code agent in [Herdr](https://herdr.dev/tui/). Three times a workday it wakes up and goes through your projects:
 it hands the next tasks to Claude Code, Codex and omp agents, follows up, gives stuck agents a push, and checks
 finished work before you see it, sending back what falls short. Only the decisions that are yours reach you, on
 **Slack**, numbered, so that you answer them from your phone in one line.
@@ -15,8 +15,8 @@ keep working while you are away. You want them to ask you only when a decision i
 
 ## What you need
 
-- **[Herdr](https://herdr.dev).** Your agents run inside Herdr, a terminal app for coding agents. The orchestrator
-  controls them through Herdr.
+- **[Herdr TUI](https://herdr.dev/tui/)**, a terminal app for coding agents. Your agents run inside it. The
+  orchestrator controls them with its `herdr` command.
 - **A Slack workspace** where you can add an app. The questions come to your phone there.
 - Linux with bash, GNU coreutils and python3 3.8 or newer. There are no Python packages to install.
 

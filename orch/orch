@@ -642,7 +642,7 @@ def main():
     except FileNotFoundError as e:
         # A missing command or file is a setup problem, not a crash: say what is missing, no traceback.
         if e.filename == "herdr":
-            sys.exit("herdr not found on PATH: install Herdr (https://herdr.dev) or add it to PATH")
+            sys.exit("herdr not found on PATH: install Herdr TUI (https://herdr.dev/tui/) or add it to PATH")
         sys.exit(f"{e.filename}: {e.strerror}")
 
 

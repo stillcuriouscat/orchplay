@@ -45,7 +45,7 @@ message sent or received.
 
 | Message | Cause and fix |
 |---|---|
-| `herdr not found on PATH: ...` | Herdr is not installed, or not in `PATH`. Install it from <https://herdr.dev>. |
+| `herdr not found on PATH: ...` | Herdr is not installed, or not in `PATH`. Install Herdr TUI from <https://herdr.dev/tui/>; the Herdr desktop app is another program and has no `herdr` command. |
 | `<file>: No such file or directory` | A file orch reads is missing, e.g. the one given to `dispatch --prompt-file`. |
 | `herdr <verb> failed: <herdr's message>` | Herdr refused the call. Run `herdr` by hand; is the Herdr server running, and with `--machine`, is that machine reachable? |
 | `give the task with --prompt or --prompt-file` | `dispatch` needs a task. |
