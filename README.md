@@ -8,6 +8,8 @@ finished work before you see it, sending back what falls short. Only the decisio
 
 ![orchplay demo, 20 seconds: the orchestrator hands a task to an omp agent in Herdr, checks the finished work, and asks on Slack only when a decision is yours](docs/orchplay-demo.gif)
 
+[Watch the full 88-second animation](https://stillcuriouscat.com/orchplay/#video), with sound.
+
 ## Who it is for
 
 You run more than one coding agent (Claude Code, Codex or omp), and you cannot watch them all day. You want them to
