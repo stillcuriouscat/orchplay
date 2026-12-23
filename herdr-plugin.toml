@@ -1,0 +1,24 @@
+# Lists orchplay in Herdr's plugin marketplace, and shows `orch status` in a Herdr pane.
+# Open it with: herdr plugin action invoke stillcuriouscat.orchplay.status
+id = "stillcuriouscat.orchplay"
+name = "orchplay"
+version = "0.1.0"
+min_herdr_version = "0.9.5"
+description = "See every coding agent in one list, blocked agents first"
+platforms = ["linux"]
+
+[[actions]]
+id = "status"
+title = "orchplay: agent status"
+contexts = ["workspace"]
+command = ["bash", "-c", '"$HERDR_BIN_PATH" plugin pane open --plugin "$HERDR_PLUGIN_ID" --entrypoint status']
+
+[[panes]]
+id = "status"
+title = "Agent status"
+placement = "overlay"
+command = ["bash", "-c", '''
+PATH="$(dirname "$HERDR_BIN_PATH"):$PATH"
+list=$(python3 orch/orch status 2>&1)
+printf '%s\n\n%s' "${list:-No agents are running.}" "Press any key to close."
+read -rsn 1''']
