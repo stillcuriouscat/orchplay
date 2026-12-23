@@ -178,7 +178,7 @@ orchplay 只装在你的机器上：每次调用时，外层脚本通过 ssh 把
 
 ## 配置总管
 
-1. 安装 Herdr，在它里面工作。确认 orch 连得上它：`~/.claude/skills/orch/orch status` 会给 Herdr 里的每个 agent 打印一行；还没有 agent 时什么都不打印。
+1. 安装 [Herdr TUI](https://herdr.dev/tui/)，运行 `herdr`，下面几步都在它里面做。确认 orch 连得上它：`~/.claude/skills/orch/orch status` 会给 Herdr 里的每个 agent 打印一行；还没有 agent 时什么都不打印。
 2. 给总管一个目录和它的指南：
    ```bash
    mkdir -p ~/code/orchestrator

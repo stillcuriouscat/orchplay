@@ -198,8 +198,8 @@ The default paths follow `XDG_CONFIG_HOME` and `XDG_STATE_HOME` when those are s
 
 ## Set up the orchestrator
 
-1. Install Herdr and work inside it. Check that orch reaches it: `~/.claude/skills/orch/orch status` prints one
-   line per agent Herdr runs, or nothing when there is none yet.
+1. Install [Herdr TUI](https://herdr.dev/tui/), run `herdr`, and do the next steps inside it. Check that orch reaches
+   it: `~/.claude/skills/orch/orch status` prints one line per agent Herdr runs, or nothing when there is none yet.
 2. Give the orchestrator a home and its guide:
    ```bash
    mkdir -p ~/code/orchestrator
