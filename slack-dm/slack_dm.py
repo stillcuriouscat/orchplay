@@ -70,6 +70,10 @@ LOG = os.path.join(DIR, "dm.log")
 API = setting("SLACK_DM_API", "https://slack.com/api/")
 
 
+def token_file():
+    return os.path.expanduser(setting("SLACK_DM_TOKEN_FILE", os.path.join(CONFIG_DIR, "token")))
+
+
 @functools.lru_cache(maxsize=None)
 def token():
     """Read once per run, so a rotated token is picked up by the next call."""
@@ -88,7 +92,7 @@ def token():
             raise SystemExit(f"SLACK_DM_TOKEN_CMD exited with {p.returncode}")
         value = out.strip()
     else:
-        path = os.path.expanduser(setting("SLACK_DM_TOKEN_FILE", os.path.join(CONFIG_DIR, "token")))
+        path = token_file()
         try:
             with open(path) as f:
                 value = f.read().strip()
@@ -120,13 +124,32 @@ def http(what, req, timeout):
         raise SystemExit(f"{what}: {getattr(e, 'reason', None) or e}")
 
 
+def what_to_do(answer):
+    """A second line for the setup mistakes that Slack only names with a code; "" for its other errors."""
+    error = answer.get("error")
+    app = "https://api.slack.com/apps -> your app -> OAuth & Permissions"
+    if error in ("invalid_auth", "not_authed", "token_revoked", "account_inactive"):
+        source = "SLACK_DM_TOKEN_CMD" if setting("SLACK_DM_TOKEN_CMD") else token_file()
+        return (f"\nSlack does not accept the bot token. Copy the Bot User OAuth Token (xoxb-…) again from {app}, "
+                f"into {source}")
+    if error == "user_not_found":
+        return (f"\nSlack knows no member {USER!r}. In Slack: your profile -> ⋮ (More) -> Copy member ID, "
+                f"then set SLACK_DM_USER to it in {CONFIG}")
+    if error == "missing_scope":
+        return (f"\nThe Slack app lacks the scope {answer.get('needed')}. Add it at {app} -> Bot Token Scopes, "
+                "then Reinstall to Workspace")
+    if error in ("not_in_channel", "channel_not_found"):
+        return "\nType /invite @slack-dm in that channel. `slack-dm channels` lists the channels the bot is in"
+    return ""
+
+
 def api(method, **params):
     data = urllib.parse.urlencode(params).encode()
     req = urllib.request.Request(API + method, data=data,
                                  headers={"Authorization": "Bearer " + token()})
     d = json.loads(http(method, req, 30))
     if not d.get("ok"):
-        raise Refused(f"{method}: {d.get('error')}")
+        raise Refused(f"{method}: {d.get('error')}{what_to_do(d)}")
     return d
 
 
@@ -182,7 +205,8 @@ def resolve(name):
     if name.startswith("#"):
         match = [c["id"] for c in member_channels() if c["name"] == name[1:]]
         if not match:
-            raise SystemExit(f"the bot is not in {name}; `slack-dm channels` lists the channels it is in")
+            raise SystemExit(f"the bot is not in {name}; type /invite @slack-dm in that channel "
+                             "(`slack-dm channels` lists the channels it is in)")
         name = match[0]
     if name.startswith("D") and dm_channel() == name:
         return None, DM_STATE

@@ -122,15 +122,6 @@ settings:
 
 然后点 **Install to Workspace**，复制 **Bot User OAuth Token**（`xoxb-…`）。
 
-| 权限 | 用来做什么 |
-|---|---|
-| `chat:write` | 发消息 |
-| `im:write` | 打开 bot 和你的私信 |
-| `im:history` | 在那个私信里读你的回复 |
-| `channels:read`、`groups:read` | `slack-dm channels` 和 `--channel '#name'` |
-| `channels:history`、`groups:history` | 读公开频道和私有频道里的回复 |
-| `files:write` | `slack-dm upload` |
-
 **Messages tab** 那几项设置让你能在私信里给 bot 写消息。
 
 ### 2. 存好 token 和你的 member ID

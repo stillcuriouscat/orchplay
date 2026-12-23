@@ -12,7 +12,7 @@ part that changes.
 ## slack-dm
 
 Errors from `slack_dm.py` come from the machine that runs it: yours, or `SLACK_DM_HOST` when that is set. Settings
-named here are read on that machine.
+named here are read on that machine. For the usual setup mistakes, the line under the error says what to do.
 
 | Message | Cause and fix |
 |---|---|
@@ -22,6 +22,7 @@ named here are read on that machine.
 | `SLACK_DM_TOKEN_CMD exited with <n>` | Run the command by hand to see why it fails. |
 | `SLACK_DM_TOKEN_CMD did not finish within 30 s` | The command waits for something, often a password manager asking for a passphrase. Unlock it, or use the token file. |
 | `chat.postMessage: not_in_channel`, `conversations.history: channel_not_found` | The bot is not in that channel. Invite it in Slack (`/invite @slack-dm`). |
+| `conversations.open: user_not_found` | `SLACK_DM_USER` is not a member ID of your workspace. Copy it again. |
 | `<Slack's error>` then `#<n> may have been posted; the next message is #<n+1>` | Slack's answer to a post or upload did not arrive (timeout, dropped connection, a 5xx). Slack may have posted it, so its number is not given out again. Look in the channel before resending. |
 | `<method>: missing_scope` | The Slack app lacks a scope; compare it with the manifest in the README and reinstall the app. |
 | `<method>: invalid_auth` / `not_authed` | The token is wrong or was revoked. |
@@ -34,6 +35,17 @@ named here are read on that machine.
 | `unexpected argument after <command>: <arg> (...)` (exit code 2) | Options such as `--channel` and `--as` go before the command: `slack-dm --channel C post`, not `slack-dm post --channel C`. |
 | `no message <ts> in <channel>` | `get` found no top-level message with that ts in that channel. |
 | `SLACK POLL FAILING x<n>: <error>` (from `watch`) | The 3rd failed poll in a row, then every 20th. The watch keeps trying; the error says why. |
+
+What the scopes in the manifest are for:
+
+| Scope | Used for |
+|---|---|
+| `chat:write` | posting messages |
+| `im:write` | opening the bot's DM with you |
+| `im:history` | reading your replies in that DM |
+| `channels:read`, `groups:read` | `slack-dm channels` and `--channel '#name'` |
+| `channels:history`, `groups:history` | reading replies in public and private channels |
+| `files:write` | `slack-dm upload` |
 
 Over ssh (`SLACK_DM_HOST` set), `ssh` must work without a prompt: try
 `ssh -o BatchMode=yes <host> python3 --version`. A host key or password prompt makes every call fail.

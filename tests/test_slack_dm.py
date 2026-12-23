@@ -32,6 +32,7 @@ class FakeSlack:
         self.http_status = 200  # the HTTP status of every API answer; Slack answers a rate limit with 429
         # 0: users.conversations returns every channel at once. N: N per page, with a next_cursor, as Slack does.
         self.channels_page_size, self.channel_cursors = 0, []
+        self.errors = {}  # method -> what Slack answers instead: {"error": ..., and for missing_scope "needed": ...}
         # Seconds chat.postMessage waits before it answers, after it has taken the post: Slack posted the message,
         # but its answer comes too late for the script.
         self.post_delay = 0
@@ -56,7 +57,9 @@ class FakeSlack:
                 params = {k: v[0] for k, v in body.items()}
                 with fake.lock:
                     fake.auth.append(self.headers.get("Authorization"))
-                    if method == "chat.postMessage":
+                    if method in fake.errors:
+                        out = {"ok": False, **fake.errors[method]}
+                    elif method == "chat.postMessage":
                         if fake.fail_next:
                             fake.fail_next = False
                             out = {"ok": False, "error": "channel_not_found"}
@@ -312,6 +315,27 @@ def test_missing_token_or_user_is_reported(slack):
     no_user = post(slack, "x", env={"SLACK_DM_TOKEN_CMD": "echo t"})
     assert no_user.returncode != 0 and "SLACK_DM_USER is not set" in no_user.stderr
     assert fake.posts == []
+
+
+# --- the mistakes a new user makes while setting up: each error says what to do -----------------------------------
+
+@pytest.mark.parametrize("method, answer, channel, says", [
+    ("chat.postMessage", {"error": "invalid_auth"}, "dm", ["xoxb-", ".config/slack-dm/token"]),
+    ("conversations.open", {"error": "user_not_found"}, "dm", [f"'{USER}'", "Copy member ID", "SLACK_DM_USER"]),
+    ("chat.postMessage", {"error": "missing_scope", "needed": "chat:write"}, "dm", ["chat:write", "Reinstall"]),
+    ("chat.postMessage", {"error": "not_in_channel"}, "C123", ["/invite @slack-dm"]),
+])
+def test_a_setup_mistake_says_what_to_do(slack, method, answer, channel, says):
+    fake, _ = slack
+    fake.errors = {method: answer}
+    r = post(slack, "x", channel=channel)
+    assert r.returncode != 0 and r.stderr.startswith(f"{method}: {answer['error']}\n"), r.stderr
+    assert [s for s in says if s not in r.stderr] == [], r.stderr
+
+
+def test_a_channel_the_bot_was_not_invited_to_says_to_invite_it(slack):
+    r = post(slack, "x", channel="#orchestrator")
+    assert r.returncode != 0 and "/invite @slack-dm" in r.stderr, r.stderr
 
 
 def test_environment_wins_over_the_config_file(slack):

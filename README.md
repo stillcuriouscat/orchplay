@@ -134,15 +134,6 @@ settings:
 
 Then **Install to Workspace** and copy the **Bot User OAuth Token** (`xoxb-…`).
 
-| Scope | Used for |
-|---|---|
-| `chat:write` | posting messages |
-| `im:write` | opening the bot's DM with you |
-| `im:history` | reading your replies in that DM |
-| `channels:read`, `groups:read` | `slack-dm channels` and `--channel '#name'` |
-| `channels:history`, `groups:history` | reading replies in public and private channels |
-| `files:write` | `slack-dm upload` |
-
 The **Messages tab** settings let you write to the bot in its DM.
 
 ### 2. Store the token and your member ID
