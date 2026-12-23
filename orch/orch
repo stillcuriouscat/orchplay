@@ -91,10 +91,19 @@ class HerdrError(Exception):
     """A herdr call failed; main() prints the message and exits 1, a command that can go on catches it."""
 
 
+def herdr_says(r):
+    """herdr's own words from a failed call: {"error": {"message": ...}} or plain text."""
+    text = (r.stderr or r.stdout).strip()
+    try:
+        return json.loads(text)["error"]["message"]
+    except (ValueError, KeyError, TypeError):
+        return text
+
+
 def herdr(*args, check=True):
     r = subprocess.run(herdr_cmd(*args), capture_output=True, text=True)
     if check and r.returncode != 0:
-        raise HerdrError(f"herdr {' '.join(args[:2])} failed: {(r.stderr or r.stdout).strip()}")
+        raise HerdrError(f"herdr {' '.join(args[:2])} failed: {herdr_says(r)}")
     out = r.stdout.strip()
     if tuple(args[:2]) in SCREEN_VERBS:
         # A screen can start with '{' (an agent that printed JSON); it is still text.
@@ -344,7 +353,7 @@ def cmd_dispatch(a):
         except HerdrError:
             blocked = False
         if not blocked:
-            sys.exit(f"agent start failed: {(started.stderr or started.stdout).strip()}")
+            sys.exit(f"agent start failed: {herdr_says(started)}")
         accept_trust(a.name, pane, a.kind, project)
         herdr("agent", "wait", a.name, "--until", "idle", "--timeout", "60000")
     try:

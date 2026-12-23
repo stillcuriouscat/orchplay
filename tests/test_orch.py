@@ -592,6 +592,15 @@ def test_a_failing_herdr_call_stops_orch_with_herdrs_message(env):
     assert "herdr workspace list failed: cannot reach the herdr server" in r.stderr
 
 
+def test_a_herdr_error_is_said_in_words_not_in_json(env):
+    # What `orch status` gets when Herdr is installed but not open: the first thing a new user may see.
+    error = {"id": "cli:workspace:list", "error": {"code": "server_not_running",
+                                                   "message": "no herdr server is running; run `herdr` to start it"}}
+    r = run(env, {"workspace list": {"rc": 1, "stdout": json.dumps(error)}}, "status")
+    assert r.returncode == 1
+    assert r.stderr == "herdr workspace list failed: no herdr server is running; run `herdr` to start it\n"
+
+
 def test_dispatch_sends_the_task_from_a_prompt_file(env):
     project = str(env["home"] / "code/proj")
     task = env["tmp"] / "task.md"
