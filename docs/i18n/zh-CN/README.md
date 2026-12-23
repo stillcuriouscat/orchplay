@@ -78,6 +78,14 @@ ln -sT ~/code/orchplay/load-handover ~/.claude/skills/load-handover
 
 Claude Code 会在那里找到这些 skill。其他 agent 可以按路径运行脚本，`SKILL.md` 也是给它们看的手册。
 
+也可以只用 [`skills`](https://skills.sh) 命令行工具复制这四个 skill（需要 Node.js 22.20 或更新）：
+
+```bash
+npx skills add stillcuriouscat/orchplay -g -a claude-code -s '*'
+```
+
+这种装法不带 `orchestrator/`。要[配置总管](#配置总管)，请 clone 仓库。
+
 ## 配置 slack-dm
 
 ### 1. 建 Slack app

@@ -90,6 +90,14 @@ ln -sT ~/code/orchplay/load-handover ~/.claude/skills/load-handover
 Claude Code finds the skills there. Other agents can run the scripts by path; the `SKILL.md` files are their manuals
 too.
 
+Or copy only the four skills with the [`skills`](https://skills.sh) CLI (needs Node.js 22.20 or newer):
+
+```bash
+npx skills add stillcuriouscat/orchplay -g -a claude-code -s '*'
+```
+
+This way does not bring `orchestrator/`. To [set up the orchestrator](#set-up-the-orchestrator), clone the repository.
+
 ## Set up slack-dm
 
 ### 1. Create the Slack app
