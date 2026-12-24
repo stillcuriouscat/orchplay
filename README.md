@@ -212,6 +212,7 @@ The default paths follow `XDG_CONFIG_HOME` and `XDG_STATE_HOME` when those are s
    ~/.claude/skills/orch/orch dispatch --project ~/code/orchestrator --name orchestrator --no-footer \
      --prompt "Read CLAUDE.md, then post an online message to #orchestrator."
    ```
+   Then give it work in `#orchestrator`, for example: "In ~/code/app, fix the failing login test."
 5. Install the routines (09:50, 14:00 and 21:30, Monday to Friday):
    ```bash
    (crontab -l 2>/dev/null; sed "s|/path/to/checkout|$HOME/code/orchplay|" \

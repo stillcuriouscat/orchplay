@@ -191,6 +191,7 @@ orchplay 只装在你的机器上：每次调用时，外层脚本通过 ssh 把
    ~/.claude/skills/orch/orch dispatch --project ~/code/orchestrator --name orchestrator --no-footer \
      --prompt "Read CLAUDE.md, then post an online message to #orchestrator."
    ```
+   然后在 `#orchestrator` 里给它派活，例如：“In ~/code/app, fix the failing login test.”
 5. 装上例行事项（周一到周五 09:50、14:00、21:30）：
    ```bash
    (crontab -l 2>/dev/null; sed "s|/path/to/checkout|$HOME/code/orchplay|" \
