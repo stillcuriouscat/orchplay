@@ -23,6 +23,8 @@ printf '%s' "text" | $S --channel '#orchestrator' --as Orchestrator post
 $S --channel '#orchestrator' --as Orchestrator watch --until '21:30'       # run with Monitor; re-arm when it times out
 ```
 
+- **Keep the watch running.** Start it right after your first message, before you end your turn: without it you do
+  not see the user's replies. It ends at 21:30; when it is already later than that, leave out `--until`.
 - The watch prints `SLACK UNREAD … read them with: <poll command>`: run that command as it is to read the messages.
   Run the watch as it is too, without `2>&1` or `| grep` (the `grep` of Claude Code's shell holds the last line).
 
