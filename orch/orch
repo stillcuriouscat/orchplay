@@ -548,7 +548,8 @@ def context_percent(screen):
 def cmd_ctx(a):
     pct = context_percent(herdr("agent", "read", a.name, "--source", "visible", "--lines", "60"))
     if pct is None:
-        sys.exit(f"no context usage on {a.name}'s screen")
+        sys.exit(f"no context usage on {a.name}'s screen: orch looks for a status line like '61% of 1000k tokens' "
+                 "(in Claude Code, set one up with /statusline)")
     print(pct)
 
 

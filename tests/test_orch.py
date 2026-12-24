@@ -742,6 +742,7 @@ def test_collect_fails_when_the_slack_post_fails(env):
 def test_ctx_fails_when_the_screen_shows_no_context_usage(env):
     r = run(env, {"agent read": "❯\n  some other status line\n"}, "ctx", "blog")
     assert r.returncode != 0 and r.stdout == "" and "no context usage on blog's screen" in r.stderr
+    assert "status line" in r.stderr  # a stock Claude Code shows none: say what orch looks for
 
 
 def test_prompt_exits_3_when_the_agent_has_not_taken_the_task_after_60_seconds(env):
