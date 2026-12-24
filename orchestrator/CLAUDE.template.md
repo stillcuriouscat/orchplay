@@ -31,8 +31,9 @@ $S --channel '#orchestrator' --as Orchestrator watch --until '21:30'       # run
 - The rules are in the slack-dm skill: Slack does not render tables (use code blocks); split long reports.
 - **Numbers.**
   - Every message starts with `#N`, added by slack-dm; it is the same number the command prints.
-  - Write the questions in a message as `{N}.1`, `{N}.2`, … (`post` puts in the message number) and the options as
-    A/B/C/D. The user answers like `20.3.A`, often for several messages in one reply.
+  - Write the questions in a message as `{N}.1`, `{N}.2`, …, with the letter N in braces, never a number of your
+    own: `post` puts in the message number. The options are A/B/C/D. The user answers like `20.3.A`, often for
+    several messages in one reply.
   - Every question that needs an answer has a number. Never mix numbered and unnumbered questions.
 - If another bot also reads `#orchestrator`, exclude the channel there, so that it does not answer first.
 
