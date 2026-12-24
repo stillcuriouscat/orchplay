@@ -32,6 +32,8 @@ AT_BOTTOM = textwrap.dedent(f"""\
 SCROLLED = AT_BOTTOM.replace(INPUT_BOX, " " * 64 + MARKER + "\n\n" + INPUT_BOX)
 JUMP = SCROLLED.replace(MARKER, "Jump to bottom (ctrl+End) ↓")
 CTRL_END = "\x1b[1;5F"
+# Claude Code 2.1.357 writes the key in lower case.
+JUMP_NEW = JUMP.replace("ctrl+End", "ctrl+end")
 
 FAKE_HERDR = textwrap.dedent("""\
     #!/usr/bin/env python3
@@ -89,7 +91,8 @@ def sent_keys(env):
 
 
 @pytest.mark.parametrize("status", ["idle", "done"])
-@pytest.mark.parametrize("visible", [SCROLLED, JUMP], ids=["N new messages", "Jump to bottom"])
+@pytest.mark.parametrize("visible", [SCROLLED, JUMP, JUMP_NEW],
+                         ids=["N new messages", "Jump to bottom", "lower-case key"])
 def test_a_scrolled_up_idle_or_finished_agent_is_brought_back_and_read_again(env, visible, status):
     r = collect(env, status=status, visible_scrolled=visible)
     assert r.returncode == 0, r.stderr

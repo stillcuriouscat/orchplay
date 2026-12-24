@@ -410,7 +410,7 @@ API_LOST_RESUMES = 3
 # A `herdr agent read --source recent-unwrapped` that overlaps the start of a turn can leave Claude Code's view
 # scrolled up: the last row above the input box ends with one of these, and every later read shows an older part of
 # the conversation.
-SCROLLED_UP = re.compile(r"(Jump to bottom|\d+ new messages?) \(ctrl\+End\) ↓\s*$")
+SCROLLED_UP = re.compile(r"(Jump to bottom|\d+ new messages?) \(ctrl\+End\) ↓\s*$", re.IGNORECASE)
 CTRL_END = "\x1b[1;5F"  # the xterm sequence of ctrl+End; herdr's send-keys has no name for it
 SCROLL_REDRAW = 1  # seconds Claude Code gets to redraw after ctrl+End
 
