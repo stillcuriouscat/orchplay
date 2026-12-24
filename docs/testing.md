@@ -43,7 +43,7 @@ Expected result: everything passes, with one skipped test.
 - `xfail`: known bugs, each with its reason in the `xfail` marker. Each one is `strict`: when the bug gets
   fixed, the test passes, and the run reports that as a failure. Then remove the marker. None is open at the moment.
 
-A clean run reads `221 passed, 1 skipped`.
+A clean run reads `235 passed, 1 skipped`.
 
 `test_a_post_slack_took_but_answered_too_late_keeps_its_number` waits out slack_dm.py's real 30-second limit on
 a Slack answer.

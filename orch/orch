@@ -24,6 +24,7 @@ import shlex
 import subprocess
 import sys
 import time
+import unicodedata
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -100,14 +101,37 @@ def herdr_says(r):
         return text
 
 
+# The first row of the diff panel that Claude Code opens to the right of the transcript after an edit on a wide screen.
+PANEL_HEADER = re.compile(r"│(?=\s*\d+ files? changed\s.*/diff to close)")
+
+
+def cells(text):
+    """Screen columns that text takes: a wide (e.g. Chinese) character takes two."""
+    return sum(2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in text)
+
+
+def without_side_panel(screen):
+    """The screen without that panel: it is not part of what the agent says, and it stands behind every row."""
+    header = PANEL_HEADER.search(screen)
+    if not header:
+        return screen
+    header_row_start = screen.rfind("\n", 0, header.start()) + 1
+    border = cells(screen[header_row_start:header.start()])
+    rows = []
+    for row in screen.splitlines():
+        at = next((i for i, c in enumerate(row) if c == "│" and cells(row[:i]) == border), None)
+        rows.append(row if at is None else row[:at].rstrip())
+    return "\n".join(rows)
+
+
 def herdr(*args, check=True):
     r = subprocess.run(herdr_cmd(*args), capture_output=True, text=True)
     if check and r.returncode != 0:
         raise HerdrError(f"herdr {' '.join(args[:2])} failed: {herdr_says(r)}")
-    out = r.stdout.strip()
     if tuple(args[:2]) in SCREEN_VERBS:
         # A screen can start with '{' (an agent that printed JSON); it is still text.
-        return out
+        return without_side_panel(r.stdout).strip()
+    out = r.stdout.strip()
     return json.loads(out)["result"] if out.startswith("{") else out
 
 
@@ -427,7 +451,8 @@ def row_above_input_box(screen):
 
 def view_is_scrolled_up(name):
     """Only that row says so; a reply row that merely ends with the same words does not."""
-    row = row_above_input_box(herdr("agent", "read", name, "--source", "visible", "--lines", "15"))
+    # The whole screen: the diff panel is recognised by its first row.
+    row = row_above_input_box(herdr("agent", "read", name, "--source", "visible", "--lines", "200"))
     return row is not None and SCROLLED_UP.search(row) is not None
 
 

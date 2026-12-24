@@ -10,6 +10,7 @@ import json
 import os
 import subprocess
 import textwrap
+import unicodedata
 
 import pytest
 
@@ -32,6 +33,21 @@ AT_BOTTOM = textwrap.dedent(f"""\
 SCROLLED = AT_BOTTOM.replace(INPUT_BOX, " " * 64 + MARKER + "\n\n" + INPUT_BOX)
 JUMP = SCROLLED.replace(MARKER, "Jump to bottom (ctrl+End) ↓")
 CTRL_END = "\x1b[1;5F"
+
+
+def with_diff_panel(screen):
+    """As Claude Code 2.1.357 draws a wide screen after an edit: a diff panel to the right of the transcript, above the
+    input box. Its border is at one screen column; a Chinese character takes two."""
+    panel = ["                                        ✕", "1 file changed     /diff to close  source: Current ▾",
+             "no commits yet — showing staged and new files", "", "calc.py", "─" * 40, "New file not yet staged."]
+    rows = screen.split("\n")
+    above = rows.index("─" * 40)
+    for i in range(above):
+        cells = sum(2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in rows[i])
+        rows[i] += " " * (96 - cells) + "│" + (panel[i] if i < len(panel) else "")
+    return "\n".join(rows)
+
+
 # Claude Code 2.1.357 writes the key in lower case.
 JUMP_NEW = JUMP.replace("ctrl+End", "ctrl+end")
 
@@ -55,9 +71,11 @@ FAKE_HERDR = textwrap.dedent("""\
     elif verb == "agent read":
         source = args[args.index("--source") + 1]
         if source == "visible":
-            sys.stdout.write(view["visible_scrolled"] if view["scrolled"] else view["visible_bottom"])
+            screen = view["visible_scrolled"] if view["scrolled"] else view["visible_bottom"]
         else:
-            sys.stdout.write(view["history_older"] if view["scrolled"] else view["history_bottom"])
+            screen = view["history_older"] if view["scrolled"] else view["history_bottom"]
+        rows = int(args[args.index("--lines") + 1])  # like herdr: only the last N rows
+        sys.stdout.write("\\n".join(screen.split("\\n")[-rows:]))
     elif verb == "pane send-text":
         if args[3] == view["ctrl_end"] and not view["stuck"]:
             view["scrolled"] = False
@@ -91,8 +109,8 @@ def sent_keys(env):
 
 
 @pytest.mark.parametrize("status", ["idle", "done"])
-@pytest.mark.parametrize("visible", [SCROLLED, JUMP, JUMP_NEW],
-                         ids=["N new messages", "Jump to bottom", "lower-case key"])
+@pytest.mark.parametrize("visible", [SCROLLED, JUMP, JUMP_NEW, with_diff_panel(JUMP_NEW)],
+                         ids=["N new messages", "Jump to bottom", "lower-case key", "beside the diff panel"])
 def test_a_scrolled_up_idle_or_finished_agent_is_brought_back_and_read_again(env, visible, status):
     r = collect(env, status=status, visible_scrolled=visible)
     assert r.returncode == 0, r.stderr
@@ -145,3 +163,12 @@ def test_a_reply_row_that_ends_like_the_marker_is_no_scrolled_view(env):
     assert r.returncode == 0, r.stderr
     assert sent_keys(env) == []
     assert "may be old" not in r.stdout, r.stdout
+
+
+def test_the_diff_panel_is_not_part_of_the_summary(env):
+    # It went into what `collect --slack` posted: a border on every row, and the panel's own text.
+    screen = with_diff_panel(AT_BOTTOM.replace("  2. old", "  │ 目录 │ size │\n  2. old", 1))
+    r = collect(env, scrolled=False, visible_bottom=screen, history_bottom=screen)
+    assert r.returncode == 0, r.stderr
+    assert r.stdout == (f"=== fixer · done\n● {LATEST}.\n  1. /var is at 100 %\n  │ 目录 │ size │\n"
+                        "  2. old build caches take 40 GB\n✻ Crunched for 17m 2s · done 1:40 p.m.\n\n")
