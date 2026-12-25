@@ -191,6 +191,7 @@ def test_after_the_load_it_is_told_to_answer_the_user_again(refresh):
     [*_, resume] = [text for _, text in refresh().messages]
     assert "when the user writes, at any hour" in resume and "answer on Slack" in resume
     assert "The user does not see this screen" in resume  # real run: a question written only there is never read
+    assert "in the language the user writes in" in resume  # real run: reports in English after /clear
 
 
 def test_without_a_new_handoff_nothing_is_cleared(refresh):

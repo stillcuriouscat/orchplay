@@ -622,6 +622,7 @@ def test_the_slack_notice_says_that_the_user_does_not_see_the_screen(herd, slack
     herd.watch(8)
     messages = herd.read()["prompts"]
     assert "the user does not see this screen" in messages[0] and "stuck-0" in messages[0]
+    assert "in the language the user writes in" in messages[0]
     assert all(len(m) <= 800 for m in messages), [len(m) for m in messages]  # longer: folded to "[Pasted text]"
     assert all(sum(f"agent read {n} " in m for m in messages) == 1 for n in names)
 

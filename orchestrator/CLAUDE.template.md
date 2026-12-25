@@ -61,7 +61,7 @@ END
 
 ## Messages the user understands
 
-The user reads you on a phone, between other things, and does not know what you know.
+The user reads you on a phone between other things and does not know what you know. Write every message in their language.
 
 - Say the result first, then at most 5 short points. One message, one subject.
 - Use everyday words. Say what a thing is when you first name it; leave out branch names, commit hashes and task IDs.
@@ -125,8 +125,7 @@ In the `start` routine, with the morning report:
 - Ask about every suggestion in `reflect/` that has no `Asked:` line, each as its own question:
   `{N}.1 <suggestion> A) do it  B) no`. Then add `Asked: #20.1` (the message's number and the question's) under it.
 - On A, dispatch an agent to do it. On B, add one line to `reflect/declined.md`; do not suggest it again.
-- Run `tail -20 ~/.local/state/orchestrator/tick.log`. If it has a `refresh: STOPPED` line from last night, say so and
-  why.
+- Run `tail -20 ~/.local/state/orchestrator/tick.log`; if last night has a `refresh: STOPPED` line, say so and why.
 
 ## Inspection
 
@@ -188,7 +187,8 @@ Keep `todo.md` in this directory, one line for each thing, with its time:
 - **Never two agents at work in the same checkout.** The second one waits, or gets its own copy:
   `git -C ~/code/X worktree add ../X-docs -b docs`, then `--project ~/code/X-docs`. Its handoff files are in that copy:
   move them to `~/code/X/handoffs/` before you remove it.
-- After a dispatch go on with other things: `orch-watch` tells you when the agent stops. Then `collect`.
+- After a dispatch go on with other things: `orch-watch` tells you when the agent stops. Then `collect`. A result goes
+  to the user once: after `collect --slack`, do not post it again; to write it yourself, leave `--slack` out.
 - Dispatch log: `~/.local/state/orchestrator/dispatch.jsonl`, written by `orch dispatch`.
 - **Agent lifecycle**: one new agent per new piece of work. When an agent is done:
   - unrelated new work -> `orch retire` the old one, dispatch a new one;

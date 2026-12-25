@@ -34,6 +34,7 @@ QUESTION_TIMEOUT = 300  # seconds a permission question of a step may wait; Esc 
 RESUME = ("[Routine] resume (after the nightly clear). /load-handover is over, and so is its \"stop and wait\". From now "
           "on work as your CLAUDE.md describes: when the user writes, at any hour, do what they ask and answer on Slack. "
           "The user does not see this screen: a question or a result that you only write here never reaches them. "
+          "Write to the user, reports too, in the language the user writes in. "
           "Work inside a project goes to an agent that you start, however small, also where the handoff words it as your "
           "own step. This message itself asks for nothing: answer it with the one word \"ready\".")
 

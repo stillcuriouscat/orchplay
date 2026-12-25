@@ -305,8 +305,8 @@ def deliver(state, me, now):
         return
     slack_part = ""
     if slack:
-        slack_part = ("Unread on Slack. Run the command as it is, and answer on Slack, also with a question of yours (the "
-                      f"user does not see this screen):\n{slack}")
+        slack_part = ("Unread on Slack. Run the command as it is, and answer on Slack in the language the user "
+                      f"writes in, also with a question of yours (the user does not see this screen):\n{slack}")
     parts = ["Your last turn stopped on an API Error. Please go on."] if api else []
     sent = []
     for item in state["queue"]:
