@@ -90,9 +90,10 @@ FAKE_HERDR = textwrap.dedent(r"""
 
 NOTIFY = textwrap.dedent("""\
     #!/usr/bin/env python3
-    import json, os, sys
+    import json, os, sys, time
     with open(os.environ["FAKE_DIR"] + "/notified.jsonl", "a") as f:
         f.write(json.dumps(sys.argv[1:]) + "\\n")
+    time.sleep(600 if os.environ.get("NOTIFY_HANGS") else 0)
 """)
 
 
@@ -195,6 +196,12 @@ def test_talk_after_the_handoff_gets_into_a_new_handoff_before_the_clear(refresh
     r = refresh(user_talks=True)
     assert r.returncode == 0, r.stderr + r.log
     assert r.sent == ["[Routine] reflect", "/handoff", "/handoff", "/clear", "/load-handover"]
+
+
+def test_a_desktop_that_does_not_answer_holds_nothing_up(refresh):
+    # notify-send can wait for minutes on a machine with nobody logged in; orch-refresh has orch-watch's lock then.
+    r = refresh(hands_off=False, NOTIFY_HANGS="1")
+    assert r.returncode == 1 and "NOT cleared" in r.log
 
 
 def test_a_clear_that_did_not_happen_is_reported(refresh):

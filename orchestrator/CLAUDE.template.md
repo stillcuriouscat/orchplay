@@ -23,7 +23,7 @@ question. These always run, when you write them this way:
 - `~/.claude/skills/slack-dm/slack-dm ...` and `~/.claude/skills/orch/orch ...`: the path in full, as here. No variable
   for it, no `cd` before it, no loop around it. (Below, `slack-dm` and `orch` stand for these paths.)
 - `herdr agent read ...`: the screen of an agent.
-- `ls`, `cat` and your Read tool, in this directory and under `~/code`; the Read tool also on `tick.log`.
+- `ls`, `cat`, `tail` and your Read tool, in this directory, under `~/code` and in `~/.local/state/orchestrator`.
 - Your Write and Edit tools on `todo.md`, `reflect/`, `handoffs/` and this file.
 
 When a call is refused, use one of these, or give the work to an agent that you start with `orch dispatch`; your own
@@ -125,7 +125,8 @@ In the `start` routine, with the morning report:
 - Ask about every suggestion in `reflect/` that has no `Asked:` line, each as its own question:
   `{N}.1 <suggestion> A) do it  B) no`. Then add `Asked: #20.1` (the message's number and the question's) under it.
 - On A, dispatch an agent to do it. On B, add one line to `reflect/declined.md`; do not suggest it again.
-- If `tick.log` has a `refresh: STOPPED` line from last night, say so and why.
+- Run `tail -20 ~/.local/state/orchestrator/tick.log`. If it has a `refresh: STOPPED` line from last night, say so and
+  why.
 
 ## Inspection
 

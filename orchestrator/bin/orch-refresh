@@ -38,11 +38,9 @@ def log(message):
 def stop(why):
     log(f"STOPPED: {why}")
     bus = f"unix:path=/run/user/{os.getuid()}/bus"
-    try:
-        subprocess.run(["notify-send", "-u", "critical", "-a", "Orchestrator", "Context refresh stopped", why],
-                       env={**os.environ, "DBUS_SESSION_BUS_ADDRESS": bus})
-    except OSError:
-        pass  # no notify-send here; the log and the exit status still say it
+    # With a limit: with no desktop to answer it, notify-send can hang, and orch-watch's lock is held here.
+    subprocess.run(["timeout", "10", "notify-send", "-u", "critical", "-a", "Orchestrator", "Context refresh stopped",
+                    why], env={**os.environ, "DBUS_SESSION_BUS_ADDRESS": bus}, stderr=subprocess.DEVNULL)
     sys.exit(f"orch-refresh: {why}")
 
 

@@ -24,7 +24,7 @@ rc=0
     echo "$(date '+%F %T') FAILED"
     printf '%s\t%s\n' "$routine" "$(date '+%F %a %H:%M')" >> "$LOG_DIR/missed.tsv"
     DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$(id -u)/bus" \
-      notify-send -u critical -a "Orchestrator" "Routine not delivered" "$routine → $AGENT, see $LOG"
+      timeout 10 notify-send -u critical -a "Orchestrator" "Routine not delivered" "$routine → $AGENT, see $LOG"
   fi
 } >> "$LOG" 2>&1 || rc=1  # also when the log cannot be opened: then the group above never ran
 # The status is the delivery's, not notify-send's: cron (MAILTO) and any wrapper must see a failed tick as failed.
