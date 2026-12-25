@@ -8,6 +8,7 @@
   orch ctx NAME                              context usage of an agent, in percent
   orch retire NAME                           run /handoff, check the HANDOVER file, close the agent
 
+  orch git DIR log|status|diff|show ...      look at a project's repository on this machine; nothing that writes
   orch --machine LABEL <command> ...         the same on a saved Herdr machine (`herdr machine list`)
 
 Settings come from the environment, then from NAME=value lines in $ORCH_CONFIG (default ~/.config/orch/config).
@@ -636,6 +637,15 @@ def cmd_retire(a):
     print(f"{a.name} retired; handoff: {handover}")
 
 
+GIT_READS = ("log", "status", "diff", "show")
+
+
+def cmd_git(a):
+    if not a.args or a.args[0] not in GIT_READS:
+        sys.exit(f"orch git runs only {', '.join(GIT_READS)}, right after the directory")
+    sys.exit(subprocess.run(["git", "--no-pager", "-C", str(Path(a.dir).expanduser()), *a.args]).returncode)
+
+
 def main():
     p = argparse.ArgumentParser(prog="orch", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--machine", help="saved Herdr machine label or id (see `herdr machine list`)")
@@ -674,6 +684,10 @@ def main():
     t.add_argument("name")
     t.add_argument("--timeout", type=int, default=900, help="seconds to wait for /handoff (default 900)")
     t.set_defaults(fn=cmd_retire)
+    g = sub.add_parser("git", help="git log, status, diff or show in a project; nothing that writes")
+    g.add_argument("dir", help="the project directory")
+    g.add_argument("args", nargs=argparse.REMAINDER, metavar="log|status|diff|show ...")
+    g.set_defaults(fn=cmd_git)
     a = p.parse_args()
     global MACHINE
     MACHINE = a.machine

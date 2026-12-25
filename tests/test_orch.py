@@ -1237,3 +1237,17 @@ def test_help_describes_every_command(env):
     assert r.returncode == 0
     for cmd in ("status", "dispatch", "prompt", "collect", "ctx", "retire"):
         assert any(line.split()[:1] == [cmd] and len(line.split()) > 1 for line in r.stdout.splitlines()), cmd
+
+
+def test_git_runs_only_commands_that_read(env):
+    # The orchestrator looks at its projects with this one: an allow rule can name `orch git`, but no rule can let
+    # `git -C <any project> log` through without also letting other git commands through.
+    (env["fake"] / "bin/git").symlink_to(env["fake"] / "bin/herdr")  # any recorder works; it logs under its own name
+    r = run(env, {"git": "4f2a1c0 Fix the login test\n"}, "git", "~/code/proj", "log", "--oneline", "-5")
+    assert (r.returncode, r.stdout) == (0, "4f2a1c0 Fix the login test\n"), r.stderr
+    project = str(env["home"] / "code/proj")
+    assert [c["args"] for c in calls(env, "git")] == [["--no-pager", "-C", project, "log", "--oneline", "-5"]]
+    for refused in (["push"], ["commit", "-m", "log"], ["-c", "alias.log=!true", "log"], []):
+        r = run(env, {}, "git", project, *refused)
+        assert r.returncode != 0 and "log, status, diff, show" in r.stderr, refused
+    assert len(calls(env, "git")) == 1

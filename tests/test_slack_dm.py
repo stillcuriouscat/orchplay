@@ -1151,3 +1151,43 @@ def test_an_option_after_the_command_is_refused_not_ignored(wrapper, tmp_path, a
     assert r.returncode == 2, r.stdout
     assert "go before the command" in r.stderr
     assert fake.posts == [] and fake.completed == [] and fake.history == []
+
+
+def installed(slack, tmp_path):
+    """The wrapper called by its ~/.claude/skills path with its settings in the config file, as the README installs it."""
+    fake, home = slack
+    skill = home / ".claude/skills/slack-dm"
+    skill.parent.mkdir(parents=True)
+    skill.symlink_to(WRAPPER.parent)
+    config = home / ".config/slack-dm/config"
+    config.parent.mkdir(parents=True, exist_ok=True)
+    with open(config, "a") as f:
+        f.write(f"\nSLACK_DM_API={fake.url}\n")
+    env = {"HOME": str(home), "PATH": f"{Path(sys.executable).parent}:/usr/bin:/bin"}
+
+    def sh(command, cwd=tmp_path):
+        return subprocess.run(["bash", "-c", command], capture_output=True, text=True, env=env, cwd=cwd, timeout=60)
+    return sh
+
+
+def test_the_poll_command_of_an_installed_watch_is_one_an_allow_rule_can_name(slack, tmp_path):
+    # Claude Code's allow rules compare the text of a command. A notice that began with `env -C <dir>` matched none, so
+    # reading the user's reply stopped at a permission question with nobody there to answer it.
+    fake, _ = slack
+    sh = installed(slack, tmp_path)
+    fake.history = [{"ts": "2000.1", "user": USER, "text": "5.1 B"}]
+    cli = "~/.claude/skills/slack-dm/slack-dm"
+    notice = sh(f"{cli} --channel C123 --as Orchestrator watch --interval 0.2 --until +2seconds").stdout.splitlines()[0]
+    command = notice.split("read them with: ", 1)[1]
+    assert command == f"{cli} --channel C123 --as 'Orchestrator · {tmp_path.name}' poll"
+    (tmp_path / "elsewhere").mkdir()
+    got = sh(command, cwd=tmp_path / "elsewhere")  # the agent's shell may have moved; it is still the same poller
+    assert texts(got.stdout) == ["5.1 B"], got.stderr
+
+
+def test_as_with_a_directory_in_it_is_the_whole_name(slack, tmp_path):
+    fake, _ = slack
+    sh = installed(slack, tmp_path)
+    r = sh("echo hello | ~/.claude/skills/slack-dm/slack-dm --channel C123 --as 'Orchestrator · guide' post")
+    assert r.returncode == 0, r.stderr
+    assert fake.posts == [f"<@{USER}> #1 [Orchestrator · guide] hello"]

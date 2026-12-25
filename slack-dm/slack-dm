@@ -17,6 +17,7 @@
 #                                                           wrote it (from_user), text, permalink; read-only
 #   slack-dm channels                                       list the channels the bot is in
 # C: dm (default; the bot's DM with the human), a channel ID, or '#name'.
+# NAME: <dir> is the current directory's name; a NAME that already is "<name> · <dir>" is used as it is.
 # Settings: SLACK_DM_HOST (ssh destination that runs slack_dm.py; empty or "local" runs it here), SLACK_DM_CHANNEL,
 # SLACK_DM_AS. Each comes from the environment, else from NAME=value lines in $SLACK_DM_CONFIG
 # (default ~/.config/slack-dm/config).
@@ -48,7 +49,8 @@ while [[ ${1:-} == --* ]]; do
     *) break ;;
   esac
 done
-WHO="$AS · $(basename "$PWD")"
+WHO=$AS
+[[ $AS == *" · "* ]] || WHO="$AS · $(basename "$PWD")"
 
 usage() {
   sed -n '2,/^[^#]/{/^#/s/^# \{0,1\}//p}' "$0"
@@ -190,14 +192,22 @@ case ${1:-} in
         *) echo "unknown option $1" >&2; exit 2 ;;
       esac
     done
-    # The agent reads with this command: same channel, name, directory and settings, so it polls as the same poller and
-    # reads the same state. One command without "&&", since a Claude Code notification shows "&" as "&amp;".
-    read_cmd="env -C $(quote "$PWD")"
+    # The agent reads with this command: same channel, name (with this directory's) and settings, so it polls as the
+    # same poller and reads the same state. It starts with the path of an installed slack-dm the way the skill writes
+    # it, so that an allow rule of Claude Code can name it. Settings of this environment come before that, with the
+    # directory their paths may be relative to. No "&&": a Claude Code notification shows "&" as "&amp;".
+    read_cmd=""
     for name in SLACK_DM_CONFIG SLACK_DM_HOST SLACK_DM_USER SLACK_DM_TOKEN_CMD SLACK_DM_TOKEN_FILE SLACK_DM_STATE_DIR \
                 SLACK_DM_API XDG_CONFIG_HOME XDG_STATE_HOME; do
-      [[ -z ${!name:-} ]] || read_cmd+=" $name=$(quote "${!name}")"
+      [[ -z ${!name:-} ]] || read_cmd+="$name=$(quote "${!name}") "
     done
-    read_cmd+=" $(quote "$(readlink -f "$0")") --channel $(quote "$CHANNEL") --as $(quote "$AS") poll"
+    [[ -z $read_cmd ]] || read_cmd="env -C $(quote "$PWD") $read_cmd"
+    if [[ $0 == "$HOME/.claude/skills/slack-dm/slack-dm" ]]; then
+      read_cmd+="~/.claude/skills/slack-dm/slack-dm"
+    else
+      read_cmd+=$(quote "$(readlink -f "$0")")
+    fi
+    read_cmd+=" --channel $(quote_all "$CHANNEL") --as $(quote "$WHO") poll"
     fails=0 told="" told_at=0
     while true; do
       if [[ -n $until_epoch && $(date +%s) -ge $until_epoch ]]; then
