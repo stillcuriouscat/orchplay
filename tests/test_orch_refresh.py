@@ -4,6 +4,7 @@ write, and /clear empties its screen without a new state, as Claude Code does.""
 import datetime
 import json
 import subprocess
+import sys
 import textwrap
 from pathlib import Path
 
@@ -29,6 +30,8 @@ FAKE_HERDR = textwrap.dedent(r"""
         # Only orch-refresh's own looks count as time passing, not those orch makes while it sends.
         if b"orch-refresh" in open(f"/proc/{os.getppid()}/cmdline", "rb").read():
             state["looks"] += 1
+            if state["box"]:                  # a permission question; it came up after the message was taken
+                status = "blocked"
             if conf["busy"] == -1 or state["looks"] <= conf["busy"]:
                 status = "working"
             if state["user_talks"] == 1:      # the look right after /handoff settled: still free
@@ -39,6 +42,12 @@ FAKE_HERDR = textwrap.dedent(r"""
         save()
         print(json.dumps({"result": {"agent": {"agent": "claude", "agent_status": status, "cwd": project,
               "state_change_seq": state["seq"], "completion_seq": state["completion"], "pane_id": "w1:p1"}}}))
+    elif args[:2] == ["agent", "send-keys"] and args[3] == "esc":
+        state["box"] = False
+        state["completion"] += 1
+        with open(fake + "/sent.jsonl", "a") as f:
+            f.write(json.dumps([args[2], "esc"]) + "\n")
+        save()
     elif args[:2] == ["agent", "read"]:
         sys.stdout.write(state["screen"])
     elif args[:2] == ["agent", "prompt"]:
@@ -54,7 +63,9 @@ FAKE_HERDR = textwrap.dedent(r"""
             state["status"] = "done"
             state["screen"] = f"❯ {text[:40]}\n● ok" + BOX
             report = re.search(r"reflect/[\d-]+\.md", text)
-            if report and conf["reflects"]:
+            if conf["box"] and conf["box"] == ("reflect" if report else text):
+                state["box"] = True
+            if report and conf["reflects"] and not state["box"]:
                 os.makedirs(project + "/reflect", exist_ok=True)
                 open(f"{project}/{report.group()}", "w").write("## 1. A script for the report\n")
             if text == "/handoff" and conf["hands_off"]:
@@ -92,15 +103,16 @@ def refresh(tmp_path):
             time.sleep = lambda seconds: now.__setitem__(0, now[0] + seconds)
     """))
 
-    def run(busy=0, hands_off=True, reflects=True, clears=True, user_talks=False, **env):
+    def run(busy=0, hands_off=True, reflects=True, clears=True, user_talks=False, box=None, **env):
         (fake / "conf.json").write_text(json.dumps({"busy": busy, "hands_off": hands_off, "reflects": reflects,
-                                                    "clears": clears, "user_talks": user_talks}))
+                                                    "clears": clears, "user_talks": user_talks,
+                                                    "box": box}))
         (fake / "state.json").write_text(json.dumps({"status": "idle", "seq": 1, "completion": 1, "looks": 0,
-                                                     "handoffs": 0, "user_talks": 0,
+                                                     "handoffs": 0, "user_talks": 0, "box": False,
                                                      "screen": "● Good night.\n────────────\n❯ \n────────────\n"}))
         until = datetime.datetime.now() + datetime.timedelta(minutes=2)
         r = subprocess.run([str(REFRESH)], capture_output=True, text=True, timeout=120,
-                           env={"HOME": str(home), "PATH": "/usr/bin:/bin", "FAKE_DIR": str(fake),
+                           env={"HOME": str(home), "PATH": f"{Path(sys.executable).parent}:/usr/bin:/bin", "FAKE_DIR": str(fake),
                                 "PYTHONPATH": str(tmp_path), "ORCH_REFRESH_UNTIL": f"{until:%H:%M}", **env})
 
         def rows(name):
@@ -169,4 +181,19 @@ def test_a_clear_that_did_not_happen_is_reported(refresh):
     r = refresh(clears=False)
     assert r.returncode == 1
     assert r.sent == ["[Routine] reflect", "/handoff", "/clear"]
+    assert "STOPPED" in r.log and r.notified
+
+
+def test_a_permission_question_nobody_answers_is_refused_and_the_refresh_goes_on(refresh):
+    # Real run: at night the reflection wrote a shell command of its own, and the question waited for the morning.
+    r = refresh(box="reflect")
+    assert r.returncode == 0, r.stderr + r.log
+    assert r.sent == ["[Routine] reflect", "esc", "/handoff", "/clear", "/load-handover"]
+    assert "Esc" in r.log
+
+
+def test_a_refused_question_during_load_handover_is_reported(refresh):
+    r = refresh(box="/load-handover")
+    assert r.returncode == 1
+    assert r.sent == FULL + ["esc"]
     assert "STOPPED" in r.log and r.notified

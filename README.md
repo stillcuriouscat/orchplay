@@ -250,7 +250,8 @@ You  31.1.A 31.2.B
 On A the orchestrator gives the work to an agent. On B it notes it in `reflect/declined.md` and does not suggest it
 again.
 
-Nothing is cleared unless the handoff was written. When the orchestrator is still busy at 08:00, or a step fails,
+Nothing is cleared unless the handoff was written. A permission question that one of these steps runs into waits 5
+minutes, then `orch-refresh` refuses it (Esc). When the orchestrator is still busy at 08:00, or a step fails,
 `orch-refresh` stops, says why in `tick.log` and shows a desktop notification; the next morning report says it too.
 
 If you set up the orchestrator before this was added: copy `settings.json` as in step 2, add the `reflect` and

@@ -3,6 +3,7 @@
 
 Wait until the orchestrator is free, let it reflect on its day (reflect/<date>.md), run /handoff, check that a new
 handoffs/HANDOVER_*.md was written, /clear, /load-handover. Without a new handoff file nothing is cleared.
+A permission question that one of these steps runs into, and that nobody answers, is refused with Esc.
 
 ORCH_AGENT           the orchestrator's Herdr agent name or pane id (default: orchestrator)
 ORCH_REFRESH_UNTIL   give up when it is still busy at this time of day, HH:MM (default: 08:00)
@@ -25,6 +26,7 @@ STATE_HOME = os.environ.get("XDG_STATE_HOME") or HOME / ".local/state"
 LOG = Path(os.environ.get("ORCH_STATE_DIR") or Path(STATE_HOME, "orchestrator")) / "tick.log"
 ORCH = Path(__file__).resolve().parents[2] / "orch/orch"
 STEP_TIMEOUT = 1800  # seconds one step may take
+QUESTION_TIMEOUT = 300  # seconds a permission question of a step may wait; Esc then refuses it, it never approves
 
 
 def log(message):
@@ -43,17 +45,27 @@ def stop(why):
     sys.exit(f"orch-refresh: {why}")
 
 
-def wait_free(deadline, why):
-    """Wait until the orchestrator is idle or done; return what herdr says about it. Stop with `why` at the deadline."""
+def wait_free(deadline, why, own_step=False):
+    """Wait until the orchestrator is idle or done; return what herdr says about it. Stop with `why` at the deadline.
+    While it runs a step of ours, a permission question nobody answers is refused, and "refused" is set in the result."""
+    asked_since, refused = None, False
     while True:
         r = subprocess.run(["herdr", "agent", "get", AGENT], capture_output=True, text=True)
         if r.returncode:
             stop(f"herdr has no agent {AGENT}: {(r.stderr or r.stdout).strip()}")
         info = json.loads(r.stdout)["result"]["agent"]
         if info["agent_status"] in ("idle", "done"):
-            return info
+            return dict(info, refused=refused)
         if time.monotonic() >= deadline:
             stop(why)
+        if own_step and info["agent_status"] == "blocked":
+            asked_since = time.monotonic() if asked_since is None else asked_since
+            if time.monotonic() - asked_since >= QUESTION_TIMEOUT:
+                subprocess.run(["herdr", "agent", "send-keys", AGENT, "esc"], capture_output=True)
+                log("Esc: refused a permission question that nobody answered")
+                asked_since, refused = None, True
+        else:
+            asked_since = None
         time.sleep(10)
 
 
@@ -63,7 +75,8 @@ def step(message):
     r = subprocess.run([str(ORCH), "prompt", AGENT, message], capture_output=True, text=True)
     if r.returncode:
         stop(f"{name} did not go in: {r.stderr.strip()}")
-    info = wait_free(time.monotonic() + STEP_TIMEOUT, f"{name} did not finish in {STEP_TIMEOUT // 60} minutes")
+    why = f"{name} did not finish in {STEP_TIMEOUT // 60} minutes"
+    info = wait_free(time.monotonic() + STEP_TIMEOUT, why, own_step=True)
     log(f"{name} done")
     return info
 
@@ -98,7 +111,8 @@ def main():
         log("it has worked again since the handoff; writing a new one")
 
     step("/clear")
-    step("/load-handover")
+    if step("/load-handover")["refused"]:
+        stop("/load-handover asked a permission question; the context is cleared, the handoff may not be loaded")
     log("done")
 
 

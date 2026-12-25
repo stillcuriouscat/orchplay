@@ -55,7 +55,10 @@ The crontab lines are in `crontab.example` next to `orch-tick`. Log: `~/.local/s
 `orch-refresh` sends `reflect` while the whole day is still in your context. Then it runs `/handoff`, `/clear` and
 `/load-handover`, so only reflect now: do not post to Slack and do not start work.
 
-1. Read `reflect/declined.md` (what the user said no to) and the files of the last 7 days in `reflect/`.
+It is night and nobody answers a permission question: use only your Read and Write tools and `ls reflect`, no other
+shell commands.
+
+1. Run `ls reflect`. Read `declined.md` (what the user said no to) and the files of the last 7 days, if there.
 2. Look back at your day: what was done by hand twice or more, what the user told you more than once, what could be a
    skill, a script, a scheduled job or an agent's task.
 3. Write at most 3 suggestions to the file the message names. Leave out what was declined or still waits for an

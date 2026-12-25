@@ -221,7 +221,7 @@ You  31.1.A 31.2.B
 
 回 A，总管把活派给一个 agent。回 B，它记进 `reflect/declined.md`，以后不再提。
 
-交接没写出来就绝不清空。到 08:00 总管还在忙，或者某一步失败，`orch-refresh` 就停下，把原因写进 `tick.log`，弹一个桌面通知；第二天的早报也会说。
+交接没写出来就绝不清空。这几步里要是弹出权限确认框，等 5 分钟没人点，`orch-refresh` 就按 Esc 拒绝掉。到 08:00 总管还在忙，或者某一步失败，`orch-refresh` 就停下，把原因写进 `tick.log`，弹一个桌面通知；第二天的早报也会说。
 
 如果你在这个功能加进来之前就配好了总管：照第 2 步拷 `settings.json`，把 `CLAUDE.template.md` 里的 `reflect`、`start` 两行和 “Reflect” 一节加进你的 `CLAUDE.md`，再用 `crontab -e` 加上 `orchestrator/crontab.example` 里 `orch-refresh` 那一行。
 
