@@ -45,7 +45,7 @@ orchplay 把这些管理交给一个 agent，你只留一小部分：
 | [`orch/`](../../../orch/) | 给总管用的 skill 加命令行工具：看 Herdr 里每个 agent 的状态，派活（工作区、标签页、agent、任务），追问，收结果，写好交接再收工。 | Herdr、python3 |
 | [`handoff/`](../../../handoff/) | 一个 skill：agent 把活做到哪了写进项目的 `handoffs/`。`orch retire` 会运行它。 | git |
 | [`load-handover/`](../../../load-handover/) | 一个 skill：新的 agent 读最新的交接文件，再和 git 核对。`orch dispatch --load-handover` 会运行它。 | git |
-| [`orchestrator/`](../../../orchestrator/) | 总管操作指南的模板（它的 `CLAUDE.md`），还有 `orch-tick`，cron 用它把每天的例行事项发给总管。 | cron、Herdr |
+| [`orchestrator/`](../../../orchestrator/) | 总管操作指南（它的 `CLAUDE.md`）的模板；`orch-tick`，cron 用它给总管发每天的例行事项；`orch-refresh`，每天夜里给总管换一个干净的上下文。 | cron、Herdr |
 
 ## 带编号的对话
 
@@ -181,10 +181,11 @@ orchplay 只装在你的机器上：每次调用时，外层脚本通过 ssh 把
 1. 安装 [Herdr TUI](https://herdr.dev/tui/)，运行 `herdr`，下面几步都在它里面做。确认 orch 连得上它：`~/.claude/skills/orch/orch status` 会给 Herdr 里的每个 agent 打印一行；还没有 agent 时什么都不打印。
 2. 给总管一个目录和它的指南：
    ```bash
-   mkdir -p ~/code/orchestrator
+   mkdir -p ~/code/orchestrator/.claude
    cp ~/code/orchplay/orchestrator/CLAUDE.template.md ~/code/orchestrator/CLAUDE.md
+   cp ~/code/orchplay/orchestrator/settings.json ~/code/orchestrator/.claude/settings.json
    ```
-   这份指南原样就能用。以后想写自己的标准，直接写进去。
+   这份指南原样就能用。以后想写自己的标准，直接写进去。`settings.json` 让总管往 `reflect/` 里记笔记时不用问你，夜里就不会有权限确认框等着。
 3. 在 Slack 里建 `#orchestrator` 频道，邀请 bot。
 4. 在 Herdr 里启动总管，agent 名字用 `orchestrator`，例如：
    ```bash
@@ -192,13 +193,37 @@ orchplay 只装在你的机器上：每次调用时，外层脚本通过 ssh 把
      --prompt "Read CLAUDE.md, then post an online message to #orchestrator."
    ```
    然后在 `#orchestrator` 里给它派活，例如：“In ~/code/app, fix the failing login test.”
-5. 装上例行事项（周一到周五 09:50、14:00、21:30）：
+5. 装上例行事项（周一到周五 09:50、14:00、21:30；另外每天 02:00 做[夜间清理](#夜间清理)）：
    ```bash
    (crontab -l 2>/dev/null; sed "s|/path/to/checkout|$HOME/code/orchplay|" \
      ~/code/orchplay/orchestrator/crontab.example) | crontab -
    ```
-   `orch-tick` 的日志在 `~/.local/state/orchestrator/tick.log`。
+   `orch-tick` 和 `orch-refresh` 的日志在 `~/.local/state/orchestrator/tick.log`。
 6. `orch retire` 关掉一个 agent 之前，agent 会在项目里写一份交接文件 `handoffs/HANDOVER_<时间>.md`。不想让这些文件进 git，就把 `handoffs/` 加进那个项目的 `.gitignore`。
+
+### 夜间清理
+
+总管一天要读几十条消息。它的上下文只增不减：越来越慢，越来越费 token，事情越记越混。而且同样的杂活它天天手工做，因为没有人停下来问一句“这件能不能写个脚本”。所以每天夜里 02:00，`orch-refresh` 会：
+
+1. 等总管空下来；
+2. 趁这一天的内容还在上下文里，让总管回头看一天，把最多三件可以交出去或自动化的事写进它目录里的 `reflect/<日期>.md`；
+3. 跑 `/handoff`，检查确实写出了新的交接文件；
+4. 跑 `/clear`，再跑 `/load-handover`：第二天上下文很小，但知道活干到哪了。
+
+早上 Slack 的早报里，这些建议变成问题：
+
+```text
+Bot  #31 [Orchestrator] Good morning. From yesterday:
+     31.1 I wrote the same release notes by hand 3 times. Make it a script? A) do it  B) no
+     31.2 You asked twice for the CI state of every project. Post it at 14:00? A) do it  B) no
+You  31.1.A 31.2.B
+```
+
+回 A，总管把活派给一个 agent。回 B，它记进 `reflect/declined.md`，以后不再提。
+
+交接没写出来就绝不清空。到 08:00 总管还在忙，或者某一步失败，`orch-refresh` 就停下，把原因写进 `tick.log`，弹一个桌面通知；第二天的早报也会说。
+
+如果你在这个功能加进来之前就配好了总管：照第 2 步拷 `settings.json`，把 `CLAUDE.template.md` 里的 `reflect`、`start` 两行和 “Reflect” 一节加进你的 `CLAUDE.md`，再用 `crontab -e` 加上 `orchestrator/crontab.example` 里 `orch-refresh` 那一行。
 
 ### orch 的设置
 
@@ -213,7 +238,7 @@ orchplay 只装在你的机器上：每次调用时，外层脚本通过 ssh 把
 | `ORCH_SLACK_CHANNEL` | `#orchestrator` | `collect --slack` 发到哪里。 |
 | `ORCH_STATE_DIR` | `~/.local/state/orchestrator` | `dispatch.jsonl`、`orch-tick` 的日志和 orch 的锁文件。 |
 
-`orch-tick` 只读环境变量，所以它的设置要写在 crontab 里：`ORCH_AGENT`（总管的 agent 名字或 pane id，默认 `orchestrator`）和 `ORCH_STATE_DIR`。
+`orch-tick` 和 `orch-refresh` 只读环境变量，所以它们的设置要写在 crontab 里：`ORCH_AGENT`（总管的 agent 名字或 pane id，默认 `orchestrator`）和 `ORCH_STATE_DIR`。`orch-refresh` 另外读 `ORCH_REFRESH_UNTIL`：总管一直忙时，到几点（`HH:MM`）放弃，默认 `08:00`。
 
 ## 怎么用
 

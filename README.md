@@ -56,7 +56,7 @@ orchplay gives that management to an agent and keeps your part small:
 | [`orch/`](orch/) | A skill and CLI for the orchestrator: every Herdr agent's state, dispatch (workspace, tab, agent, task), follow-ups, collect results, retire with a handoff. | Herdr, python3 |
 | [`handoff/`](handoff/) | A skill: the agent writes down where the work stands, in `handoffs/` in the project. `orch retire` runs it. | git |
 | [`load-handover/`](load-handover/) | A skill: a new agent reads the newest handoff and checks it against git. `orch dispatch --load-handover` runs it. | git |
-| [`orchestrator/`](orchestrator/) | A template of the orchestrator's operating guide (its `CLAUDE.md`), and `orch-tick`, which cron uses to send it daily routines. | cron, Herdr |
+| [`orchestrator/`](orchestrator/) | A template of the orchestrator's operating guide (its `CLAUDE.md`), `orch-tick`, which cron uses to send it daily routines, and `orch-refresh`, which gives it a fresh context every night. | cron, Herdr |
 
 ## Numbered conversations
 
@@ -202,10 +202,12 @@ The default paths follow `XDG_CONFIG_HOME` and `XDG_STATE_HOME` when those are s
    it: `~/.claude/skills/orch/orch status` prints one line per agent Herdr runs, or nothing when there is none yet.
 2. Give the orchestrator a home and its guide:
    ```bash
-   mkdir -p ~/code/orchestrator
+   mkdir -p ~/code/orchestrator/.claude
    cp ~/code/orchplay/orchestrator/CLAUDE.template.md ~/code/orchestrator/CLAUDE.md
+   cp ~/code/orchplay/orchestrator/settings.json ~/code/orchestrator/.claude/settings.json
    ```
-   It works as it is. Write your own standards into it when you like.
+   The guide works as it is. Write your own standards into it when you like. `settings.json` lets the orchestrator
+   write its notes in `reflect/` without asking, so that no permission question waits for you at night.
 3. In Slack, create `#orchestrator` and invite the bot.
 4. Start the orchestrator in Herdr under the agent name `orchestrator`, for example:
    ```bash
@@ -213,14 +215,47 @@ The default paths follow `XDG_CONFIG_HOME` and `XDG_STATE_HOME` when those are s
      --prompt "Read CLAUDE.md, then post an online message to #orchestrator."
    ```
    Then give it work in `#orchestrator`, for example: "In ~/code/app, fix the failing login test."
-5. Install the routines (09:50, 14:00 and 21:30, Monday to Friday):
+5. Install the routines (09:50, 14:00 and 21:30, Monday to Friday, and the [nightly refresh](#the-nightly-refresh)
+   at 02:00, every day):
    ```bash
    (crontab -l 2>/dev/null; sed "s|/path/to/checkout|$HOME/code/orchplay|" \
      ~/code/orchplay/orchestrator/crontab.example) | crontab -
    ```
-   `orch-tick` logs to `~/.local/state/orchestrator/tick.log`.
+   `orch-tick` and `orch-refresh` log to `~/.local/state/orchestrator/tick.log`.
 6. Before `orch retire` closes an agent, the agent writes a handoff file, `handoffs/HANDOVER_<time>.md`, in its
    project. To keep these files out of git, add `handoffs/` to the project's `.gitignore`.
+
+### The nightly refresh
+
+An orchestrator reads dozens of messages a day. Its context only grows: it gets slower, costs more tokens and mixes
+things up. And it does the same chores by hand day after day, because nobody stops to ask whether a script could do
+them. So every night at 02:00 `orch-refresh`:
+
+1. waits until the orchestrator is free;
+2. asks it to look back at its day, while the day is still in its context, and to write at most three things it could
+   hand off or automate to `reflect/<date>.md` in its directory;
+3. runs `/handoff`, and checks that a new handoff file was written;
+4. runs `/clear` and then `/load-handover`, so it starts the next day with a small context that knows where the work
+   stands.
+
+In the morning report on Slack you get the suggestions as questions:
+
+```text
+Bot  #31 [Orchestrator] Good morning. From yesterday:
+     31.1 I wrote the same release notes by hand 3 times. Make it a script? A) do it  B) no
+     31.2 You asked twice for the CI state of every project. Post it at 14:00? A) do it  B) no
+You  31.1.A 31.2.B
+```
+
+On A the orchestrator gives the work to an agent. On B it notes it in `reflect/declined.md` and does not suggest it
+again.
+
+Nothing is cleared unless the handoff was written. When the orchestrator is still busy at 08:00, or a step fails,
+`orch-refresh` stops, says why in `tick.log` and shows a desktop notification; the next morning report says it too.
+
+If you set up the orchestrator before this was added: copy `settings.json` as in step 2, add the `reflect` and
+`start` rows and the "Reflect" section of `CLAUDE.template.md` to your `CLAUDE.md`, and add the `orch-refresh` line of
+`orchestrator/crontab.example` with `crontab -e`.
 
 ### orch settings
 
@@ -236,8 +271,9 @@ environment wins. An empty value means the default.
 | `ORCH_SLACK_CHANNEL` | `#orchestrator` | Where `collect --slack` posts. |
 | `ORCH_STATE_DIR` | `~/.local/state/orchestrator` | `dispatch.jsonl`, the `orch-tick` log and orch's lock files. |
 
-`orch-tick` reads only its environment, so set its variables in the crontab: `ORCH_AGENT` (the orchestrator's agent
-name or pane id, default `orchestrator`) and `ORCH_STATE_DIR`.
+`orch-tick` and `orch-refresh` read only their environment, so set their variables in the crontab: `ORCH_AGENT` (the
+orchestrator's agent name or pane id, default `orchestrator`) and `ORCH_STATE_DIR`. `orch-refresh` also reads
+`ORCH_REFRESH_UNTIL`: the time of day, `HH:MM`, at which it gives up on a busy orchestrator (default `08:00`).
 
 ## Using it
 

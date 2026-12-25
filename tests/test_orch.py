@@ -293,6 +293,27 @@ def test_trust_on_a_machine_takes_tilde_as_any_home(env, project, accepted):
     assert (r.returncode == 0) == accepted, r.stderr
 
 
+def input_screen(above, box=""):
+    return f"{above}\n────────────\n❯ {box}\n────────────\n  ⏵⏵ auto mode on\n"
+
+
+def test_prompt_clear_is_confirmed_by_the_empty_screen_as_it_starts_no_turn(env):
+    # Real Claude Code: /clear moves neither the status nor state_change_seq.
+    resp = {"agent get": agent_state("idle", 7),
+            "agent read": [input_screen("● the old answer"), input_screen("Claude Code")]}
+    r = run(env, resp, "prompt", "fixer", "/clear", extra=fast_clock(env))
+    assert r.returncode == 0, r.stderr
+    assert r.stdout == "fixer: task sent\n"
+    assert sent_prompts(env) == ["/clear"] and "agent send-keys" not in herdr_verbs(env)
+
+
+def test_prompt_clear_left_in_the_input_box_gets_enter_and_exits_3_if_it_stays(env):
+    resp = {"agent get": agent_state("idle", 7), "agent read": input_screen("● the old answer", "/clear")}
+    r = run(env, resp, "prompt", "fixer", "/clear", extra=fast_clock(env))
+    assert r.returncode == 3 and "still in the input box" in r.stderr
+    assert "agent send-keys" in herdr_verbs(env) and sent_prompts(env) == ["/clear"]
+
+
 CLAUDE_SCREEN = textwrap.dedent("""\
     ● the previous turn's answer
     ❯ this turn's task

@@ -1,0 +1,106 @@
+#!/usr/bin/env python3
+"""A fresh context for the orchestrator every night (called from crontab; see ../crontab.example).
+
+Wait until the orchestrator is free, let it reflect on its day (reflect/<date>.md), run /handoff, check that a new
+handoffs/HANDOVER_*.md was written, /clear, /load-handover. Without a new handoff file nothing is cleared.
+
+ORCH_AGENT           the orchestrator's Herdr agent name or pane id (default: orchestrator)
+ORCH_REFRESH_UNTIL   give up when it is still busy at this time of day, HH:MM (default: 08:00)
+Log: ${ORCH_STATE_DIR:-~/.local/state/orchestrator}/tick.log; when it stops, also a desktop notification and exit 1.
+"""
+import datetime
+import json
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+HOME = Path.home()
+# cron's PATH is short: the same one as orch-tick's.
+os.environ["PATH"] = f"{HOME}/.local/bin:/usr/local/bin:/usr/bin:/bin:{os.environ.get('PATH', '')}"
+AGENT = os.environ.get("ORCH_AGENT") or "orchestrator"
+UNTIL = os.environ.get("ORCH_REFRESH_UNTIL") or "08:00"
+STATE_HOME = os.environ.get("XDG_STATE_HOME") or HOME / ".local/state"
+LOG = Path(os.environ.get("ORCH_STATE_DIR") or Path(STATE_HOME, "orchestrator")) / "tick.log"
+ORCH = Path(__file__).resolve().parents[2] / "orch/orch"
+STEP_TIMEOUT = 1800  # seconds one step may take
+
+
+def log(message):
+    with open(LOG, "a") as f:
+        f.write(f"{datetime.datetime.now():%F %T} refresh: {message}\n")
+
+
+def stop(why):
+    log(f"STOPPED: {why}")
+    bus = f"unix:path=/run/user/{os.getuid()}/bus"
+    try:
+        subprocess.run(["notify-send", "-u", "critical", "-a", "Orchestrator", "Context refresh stopped", why],
+                       env={**os.environ, "DBUS_SESSION_BUS_ADDRESS": bus})
+    except OSError:
+        pass  # no notify-send here; the log and the exit status still say it
+    sys.exit(f"orch-refresh: {why}")
+
+
+def wait_free(deadline, why):
+    """Wait until the orchestrator is idle or done; return what herdr says about it. Stop with `why` at the deadline."""
+    while True:
+        r = subprocess.run(["herdr", "agent", "get", AGENT], capture_output=True, text=True)
+        if r.returncode:
+            stop(f"herdr has no agent {AGENT}: {(r.stderr or r.stdout).strip()}")
+        info = json.loads(r.stdout)["result"]["agent"]
+        if info["agent_status"] in ("idle", "done"):
+            return info
+        if time.monotonic() >= deadline:
+            stop(why)
+        time.sleep(10)
+
+
+def step(message):
+    """Send one message with orch, which makes sure that it was taken, and wait until it is done."""
+    name = message.split(" (")[0]
+    r = subprocess.run([str(ORCH), "prompt", AGENT, message], capture_output=True, text=True)
+    if r.returncode:
+        stop(f"{name} did not go in: {r.stderr.strip()}")
+    info = wait_free(time.monotonic() + STEP_TIMEOUT, f"{name} did not finish in {STEP_TIMEOUT // 60} minutes")
+    log(f"{name} done")
+    return info
+
+
+def main():
+    LOG.parent.mkdir(parents=True, exist_ok=True)
+    now = datetime.datetime.now()
+    until = datetime.datetime.combine(now.date(), datetime.datetime.strptime(UNTIL, "%H:%M").time())
+    if until <= now:
+        until += datetime.timedelta(days=1)
+    deadline = time.monotonic() + (until - now).total_seconds()
+    busy = f"{AGENT} was still busy at {UNTIL}; nothing was cleared"
+
+    project = Path(wait_free(deadline, busy)["cwd"])
+    report = f"reflect/{now:%F}.md"
+    step(f"[Routine] reflect ({now:%F %a %H:%M}). Run it as the \"Routines\" section of your CLAUDE.md describes, "
+         f"and write the result to {report}.")
+    if not (project / report).is_file():
+        log(f"no {report} was written; going on with the handoff")
+
+    while True:  # each step ends with the orchestrator free, so /handoff can go in at once
+        started = time.time()
+        handed_off = step("/handoff")
+        if not any(p.stat().st_mtime >= started for p in project.glob("handoffs/HANDOVER_*.md")):
+            stop("/handoff wrote no new handoffs/HANDOVER_*.md; the context was NOT cleared")
+        # One more look right before /clear: the user may be talking with it. What was said after the handoff would
+        # be lost, so it gets a new handoff.
+        if wait_free(deadline, busy).get("completion_seq") == handed_off.get("completion_seq"):
+            break
+        if time.monotonic() >= deadline:
+            stop(busy)
+        log("it has worked again since the handoff; writing a new one")
+
+    step("/clear")
+    step("/load-handover")
+    log("done")
+
+
+if __name__ == "__main__":
+    main()

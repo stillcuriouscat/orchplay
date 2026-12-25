@@ -62,7 +62,8 @@ Rule: **one new agent per new piece of work.** When an agent is done:
    which case it is:
    - The task is still in the input box: press Enter in that pane. Do not send it again.
    - It is not in the input box: read the screen with `herdr agent read <name>`, and send the task again only if there
-     is no trace of it there. A command that Claude handles itself, such as `/rename`, also ends with exit code 3.
+     is no trace of it there. A command that Claude handles itself, such as `/rename`, also ends with exit code 3
+     (not `/clear`: it is taken when the conversation is gone from the screen).
    - `/load-handover` was not taken: the task was not sent. Check that the skill is linked, then use `orch prompt`.
 
 ## Pitfalls

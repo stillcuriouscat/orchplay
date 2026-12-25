@@ -185,7 +185,7 @@ def test_every_relative_link_in_the_docs_points_to_something_that_exists():
 
 def test_every_setting_in_the_readme_is_read_by_a_script_and_every_setting_read_is_in_the_readme():
     scripts = "".join(text(ROOT / p) for p in ("slack-dm/slack-dm", "slack-dm/slack_dm.py", "orch/orch",
-                                               "orchestrator/bin/orch-tick"))
+                                               "orchestrator/bin/orch-tick", "orchestrator/bin/orch-refresh"))
     tests = "".join(text(p) for p in (ROOT / "tests").glob("test_*.py"))
     named = set(re.findall(r"\b(?:SLACK_DM|ORCH)_[A-Z_]*[A-Z]\b", text(README)))
     read = set(re.findall(r"\b(?:SLACK_DM|ORCH)_[A-Z_]*[A-Z]\b", scripts))
@@ -205,11 +205,15 @@ def test_crontab_example_matches_the_routines_table_and_its_script_exists():
              if l.strip() and not l.startswith("#")]
     assert lines
     cron = set()
-    for minute, hour, _dom, _month, dow, script, routine in lines:
-        assert dow == "1-5"  # the table says Mon-Fri
+    for minute, hour, _dom, _month, dow, script, *routine in lines:
         path = Path(script.replace("/path/to/checkout", str(ROOT)))
         assert path.is_file() and os.access(path, os.X_OK), script
-        cron.add((f"{int(hour):02}:{int(minute):02}", routine))
+        if path.name == "orch-refresh":  # sends `reflect` itself, every day; the table says so
+            assert dow == "*" and not routine
+            routine = ["reflect"]
+        else:
+            assert path.name == "orch-tick" and dow == "1-5" and len(routine) == 1  # the table says Mon-Fri
+        cron.add((f"{int(hour):02}:{int(minute):02}", routine[0]))
     table = set(re.findall(r"^\| (\d\d:\d\d) \| `([\w-]+)` \|", text(ROOT / "orchestrator/CLAUDE.template.md"), re.M))
     assert cron == table
     assert "/path/to/checkout" in text(README)  # the README tells what to replace it with
@@ -234,8 +238,9 @@ def test_readme_command_that_installs_the_routines_works_as_written(tmp_path):
                        env={"HOME": str(home), "PATH": f"{bin_dir}:/usr/bin:/bin"})
     assert r.returncode == 0, r.stderr
     lines = [l for l in table.read_text().splitlines() if l and not l.startswith("#")]
-    assert lines[0] == "0 3 * * * /usr/bin/true" and len(lines) == 4
-    assert [l.split()[5] for l in lines[1:]] == [f"{home}/code/orchplay/orchestrator/bin/orch-tick"] * 3
+    assert lines[0] == "0 3 * * * /usr/bin/true" and len(lines) == 5
+    bin_path = f"{home}/code/orchplay/orchestrator/bin"
+    assert [l.split()[5] for l in lines[1:]] == [f"{bin_path}/orch-refresh"] + [f"{bin_path}/orch-tick"] * 3
 
 
 def bash_block_after(doc, heading):
@@ -312,6 +317,7 @@ def test_readme_command_that_starts_the_orchestrator_works_as_written(tmp_path):
                        cwd=tmp_path, stdin=subprocess.DEVNULL, timeout=60)
     assert r.returncode == 0, r.stderr
     assert (home / "code/orchestrator/CLAUDE.md").read_text() == text(ROOT / "orchestrator/CLAUDE.template.md")
+    assert (home / "code/orchestrator/.claude/settings.json").read_text() == text(ROOT / "orchestrator/settings.json")
     calls = [json.loads(l)["args"] for l in (fake / "calls.jsonl").read_text().splitlines()]
     start = next(c for c in calls if c[:2] == ["agent", "start"])
     assert start[2] == "orchestrator"  # the name orch-tick prompts by default (ORCH_AGENT)

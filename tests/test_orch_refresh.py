@@ -1,0 +1,172 @@
+"""Black-box tests: run orch-refresh the way cron does, with the real orch next to it and a fake herdr (and
+notify-send) in ~/.local/bin. The fake is an orchestrator that keeps state: it writes the files each step should
+write, and /clear empties its screen without a new state, as Claude Code does."""
+import datetime
+import json
+import subprocess
+import textwrap
+from pathlib import Path
+
+import pytest
+
+REFRESH = Path(__file__).resolve().parent.parent / "orchestrator" / "bin" / "orch-refresh"
+
+FAKE_HERDR = textwrap.dedent(r"""
+    #!/usr/bin/env python3
+    import json, os, re, sys
+    fake = os.environ["FAKE_DIR"]
+    conf = json.load(open(fake + "/conf.json"))
+    state = json.load(open(fake + "/state.json"))
+    project = fake + "/guide"
+    BOX = "\n────────────\n❯ \n────────────\n  ⏵⏵ auto mode on\n"
+    args = sys.argv[1:]
+
+    def save():
+        json.dump(state, open(fake + "/state.json", "w"))
+
+    if args[:2] == ["agent", "get"]:
+        status = state["status"]
+        # Only orch-refresh's own looks count as time passing, not those orch makes while it sends.
+        if b"orch-refresh" in open(f"/proc/{os.getppid()}/cmdline", "rb").read():
+            state["looks"] += 1
+            if conf["busy"] == -1 or state["looks"] <= conf["busy"]:
+                status = "working"
+            if state["user_talks"] == 1:      # the look right after /handoff settled: still free
+                state["user_talks"] = 2
+            elif state["user_talks"] == 2:    # the next one: the user is talking with it
+                state["user_talks"], status = 0, "working"
+                state["completion"] += 1
+        save()
+        print(json.dumps({"result": {"agent": {"agent": "claude", "agent_status": status, "cwd": project,
+              "state_change_seq": state["seq"], "completion_seq": state["completion"], "pane_id": "w1:p1"}}}))
+    elif args[:2] == ["agent", "read"]:
+        sys.stdout.write(state["screen"])
+    elif args[:2] == ["agent", "prompt"]:
+        text = args[3]
+        with open(fake + "/sent.jsonl", "a") as f:
+            f.write(json.dumps([args[2], text]) + "\n")
+        if text == "/clear":
+            if conf["clears"]:
+                state["screen"] = "Claude Code" + BOX
+        else:
+            state["seq"] += 1
+            state["completion"] += 1
+            state["status"] = "done"
+            state["screen"] = f"❯ {text[:40]}\n● ok" + BOX
+            report = re.search(r"reflect/[\d-]+\.md", text)
+            if report and conf["reflects"]:
+                os.makedirs(project + "/reflect", exist_ok=True)
+                open(f"{project}/{report.group()}", "w").write("## 1. A script for the report\n")
+            if text == "/handoff" and conf["hands_off"]:
+                state["handoffs"] += 1
+                os.makedirs(project + "/handoffs", exist_ok=True)
+                open(f"{project}/handoffs/HANDOVER_{state['handoffs']}.md", "w").write("# Handoff\n")
+                if conf["user_talks"] and state["handoffs"] == 1:
+                    state["user_talks"] = 1
+        save()
+""").lstrip()
+
+NOTIFY = textwrap.dedent("""\
+    #!/usr/bin/env python3
+    import json, os, sys
+    with open(os.environ["FAKE_DIR"] + "/notified.jsonl", "a") as f:
+        f.write(json.dumps(sys.argv[1:]) + "\\n")
+""")
+
+
+@pytest.fixture
+def refresh(tmp_path):
+    home, fake = tmp_path / "home", tmp_path / "fake"
+    bin_dir = home / ".local/bin"
+    bin_dir.mkdir(parents=True)
+    (fake / "guide/handoffs").mkdir(parents=True)
+    for name, body in (("herdr", FAKE_HERDR), ("notify-send", NOTIFY)):
+        (bin_dir / name).write_text(body)
+        (bin_dir / name).chmod(0o755)
+    # orch-refresh's clock moves when it sleeps, so that waiting until a time of day takes no real time.
+    (tmp_path / "sitecustomize.py").write_text(textwrap.dedent("""\
+        import sys, time
+        if sys.argv[0].endswith('/orch-refresh'):
+            now = [0.0]
+            time.monotonic = lambda: now[0]
+            time.sleep = lambda seconds: now.__setitem__(0, now[0] + seconds)
+    """))
+
+    def run(busy=0, hands_off=True, reflects=True, clears=True, user_talks=False, **env):
+        (fake / "conf.json").write_text(json.dumps({"busy": busy, "hands_off": hands_off, "reflects": reflects,
+                                                    "clears": clears, "user_talks": user_talks}))
+        (fake / "state.json").write_text(json.dumps({"status": "idle", "seq": 1, "completion": 1, "looks": 0,
+                                                     "handoffs": 0, "user_talks": 0,
+                                                     "screen": "● Good night.\n────────────\n❯ \n────────────\n"}))
+        until = datetime.datetime.now() + datetime.timedelta(minutes=2)
+        r = subprocess.run([str(REFRESH)], capture_output=True, text=True, timeout=120,
+                           env={"HOME": str(home), "PATH": "/usr/bin:/bin", "FAKE_DIR": str(fake),
+                                "PYTHONPATH": str(tmp_path), "ORCH_REFRESH_UNTIL": f"{until:%H:%M}", **env})
+
+        def rows(name):
+            path = fake / name
+            return [json.loads(l) for l in path.read_text().splitlines()] if path.exists() else []
+        log = home / ".local/state/orchestrator/tick.log"
+        r.messages = rows("sent.jsonl")
+        r.sent = [text.split(" (")[0] for _, text in r.messages]
+        r.notified = rows("notified.jsonl")
+        r.log = log.read_text() if log.exists() else ""
+        r.guide = fake / "guide"
+        return r
+    return run
+
+
+FULL = ["[Routine] reflect", "/handoff", "/clear", "/load-handover"]
+
+
+def test_reflect_handoff_clear_load_in_that_order(refresh):
+    r = refresh()
+    assert r.returncode == 0, r.stderr + r.log
+    assert r.sent == FULL
+    assert {agent for agent, _ in r.messages} == {"orchestrator"}
+    report = f"reflect/{datetime.date.today():%Y-%m-%d}.md"
+    assert report in r.messages[0][1] and (r.guide / report).is_file()
+    assert "refresh: done" in r.log and "STOPPED" not in r.log
+    assert r.notified == []
+
+
+def test_a_busy_orchestrator_is_waited_for(refresh):
+    r = refresh(busy=5, ORCH_AGENT="boss")
+    assert r.returncode == 0, r.stderr + r.log
+    assert r.sent == FULL and {agent for agent, _ in r.messages} == {"boss"}
+
+
+def test_an_orchestrator_that_stays_busy_keeps_its_context(refresh):
+    r = refresh(busy=-1)
+    assert r.returncode == 1
+    assert r.sent == []  # nothing was typed into it
+    assert "STOPPED" in r.log and "still busy" in r.log
+
+
+def test_without_a_new_handoff_nothing_is_cleared(refresh):
+    r = refresh(hands_off=False)
+    assert r.returncode == 1
+    assert r.sent == ["[Routine] reflect", "/handoff"]
+    assert "STOPPED" in r.log and "NOT cleared" in r.log
+    assert r.notified and "NOT cleared" in r.notified[0][-1]
+
+
+def test_a_missing_reflection_does_not_stop_the_refresh(refresh):
+    r = refresh(reflects=False)
+    assert r.returncode == 0, r.stderr + r.log
+    assert r.sent == FULL
+    assert "no reflect/" in r.log
+
+
+def test_talk_after_the_handoff_gets_into_a_new_handoff_before_the_clear(refresh):
+    r = refresh(user_talks=True)
+    assert r.returncode == 0, r.stderr + r.log
+    assert r.sent == ["[Routine] reflect", "/handoff", "/handoff", "/clear", "/load-handover"]
+
+
+def test_a_clear_that_did_not_happen_is_reported(refresh):
+    # Takes orch's real 60 seconds: the conversation stays on the screen.
+    r = refresh(clears=False)
+    assert r.returncode == 1
+    assert r.sent == ["[Routine] reflect", "/handoff", "/clear"]
+    assert "STOPPED" in r.log and r.notified

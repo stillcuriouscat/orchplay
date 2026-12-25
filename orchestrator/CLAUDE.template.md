@@ -37,15 +37,42 @@ $S --channel '#orchestrator' --as Orchestrator watch --until '21:30'       # run
   - Every question that needs an answer has a number. Never mix numbered and unnumbered questions.
 - If another bot also reads `#orchestrator`, exclude the channel there, so that it does not answer first.
 
-## Routines (crontab -> `orch-tick` -> `herdr agent prompt orchestrator`)
+## Routines (crontab -> `orch-tick` or `orch-refresh` -> a message `[Routine] <name>` to you)
 
-| Time (Mon-Fri) | Routine | What to do |
+`reflect` runs every day, the others Monday to Friday.
+
+| Time | Routine | What to do |
 |---|---|---|
-| 09:50 | `start` | Post an online message; inspect; post the morning report (suggestions for today); watch `#orchestrator` until 21:30 |
+| 02:00 | `reflect` | Look back at your day and write what could be handed off or automated (see "Reflect"). Nothing else |
+| 09:50 | `start` | Post an online message; inspect; post the morning report (suggestions for today); ask about the new reflect suggestions (see "Reflect"); watch `#orchestrator` until 21:30 |
 | 14:00 | `midday` | `orch status` for progress and blockers; dispatch queued work when agents are free; post the decisions the user has to make |
 | 21:30 | `wrap-up` | Summarize today's progress per project and suggestions for tomorrow; post an offline message; stop watching |
 
 The crontab lines are in `crontab.example` next to `orch-tick`. Log: `~/.local/state/orchestrator/tick.log`.
+
+## Reflect
+
+`orch-refresh` sends `reflect` while the whole day is still in your context. Then it runs `/handoff`, `/clear` and
+`/load-handover`, so only reflect now: do not post to Slack and do not start work.
+
+1. Read `reflect/declined.md` (what the user said no to) and the files of the last 7 days in `reflect/`.
+2. Look back at your day: what was done by hand twice or more, what the user told you more than once, what could be a
+   skill, a script, a scheduled job or an agent's task.
+3. Write at most 3 suggestions to the file the message names. Leave out what was declined or still waits for an
+   answer. Fewer is fine; with nothing worth doing, write `Nothing to suggest.` Each one:
+   ```markdown
+   ## 1. <what to do, in one line>
+   - Seen: <how many times today, with examples>
+   - Do: <a skill, a script, a scheduled job or an agent, and what it does>
+   - Saves: <time, tokens or questions to the user>
+   ```
+
+In the `start` routine, with the morning report:
+
+- Ask about every suggestion in `reflect/` that has no `Asked:` line, each as its own question:
+  `{N}.1 <suggestion> A) do it  B) no`. Then add `Asked: #20.1` (the message's number and the question's) under it.
+- On A, dispatch an agent to do it. On B, add one line to `reflect/declined.md`; do not suggest it again.
+- If `tick.log` has a `refresh: STOPPED` line from last night, say so and why.
 
 ## Inspection
 
