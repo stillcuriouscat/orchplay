@@ -254,7 +254,8 @@ Nothing is cleared unless the handoff was written. A permission question that on
 minutes, then `orch-refresh` refuses it (Esc). When the orchestrator is still busy at 08:00, or a step fails,
 `orch-refresh` stops, says why in `tick.log` and shows a desktop notification; the next morning report says it too.
 
-If you set up the orchestrator before this was added: copy `settings.json` as in step 2, add the `reflect` and
+If you set up the orchestrator before this was added: copy `settings.json` as in step 2 (if you already have a
+`.claude/settings.json` there, add `"Edit(reflect/**)"` to its `permissions.allow` instead), add the `reflect` and
 `start` rows and the "Reflect" section of `CLAUDE.template.md` to your `CLAUDE.md`, and add the `orch-refresh` line of
 `orchestrator/crontab.example` with `crontab -e`.
 
