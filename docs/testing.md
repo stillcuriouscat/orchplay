@@ -31,7 +31,7 @@ python3 -m pytest -q tests/test_orch.py
 python3 -m pytest -q tests/test_slack_dm.py -k watch
 ```
 
-A full run takes about three minutes. The slowest parts are
+A full run takes about seven minutes. The slowest parts are
 `test_a_token_command_that_hangs_fails_after_30_seconds`, which waits out the real 30-second limit, the `watch`
 tests, which run real background watchers for a few seconds each, and the orch tests, which poll the fake herdr
 the way orch polls the real one. `test_prompt_exits_3_when_the_agent_has_not_taken_the_task_after_60_seconds`

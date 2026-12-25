@@ -261,14 +261,14 @@ The default paths follow `XDG_CONFIG_HOME` and `XDG_STATE_HOME` when those are s
      --prompt "Read CLAUDE.md, post an online message to #orchestrator, and start the watch."
    ```
    Then give it work in `#orchestrator`, for example: "In ~/code/app, fix the failing login test."
-5. Install the routines (09:50, 14:00 and 21:30, Monday to Friday, and the [nightly refresh](#the-nightly-refresh)
-   at 02:00, every day):
+5. Install the routines:
    ```bash
    (crontab -l 2>/dev/null; sed "s|/path/to/checkout|$HOME/code/orchplay|" \
      ~/code/orchplay/orchestrator/crontab.example) | crontab -
    ```
-   `orch-tick` and `orch-refresh` log to `~/.local/state/orchestrator/tick.log`. The same lines install
-   [`orch-watch`](#orch-watch), which runs every minute.
+   This adds five lines: the routines at 09:50, 14:00 and 21:30, Monday to Friday; the
+   [nightly refresh](#the-nightly-refresh) at 02:00; and [`orch-watch`](#orch-watch), every minute. To stop one, delete
+   its line with `crontab -e`. `orch-tick` and `orch-refresh` log to `~/.local/state/orchestrator/tick.log`.
 6. Before `orch retire` closes an agent, the agent writes a handoff file, `handoffs/HANDOVER_<time>.md`, in its
    project. To keep these files out of git, add `handoffs/` to the project's `.gitignore`.
 
@@ -279,9 +279,9 @@ Its `.claude/settings.json` lets it run `slack-dm` and `orch`, read the screens 
 would stop at a permission question, the settings refuse it and the orchestrator goes on: with nobody there to say yes,
 one question would hold up everything. To let it do more, add a rule to `permissions.allow`.
 
-The agents it starts have the permissions of your own Claude Code. In auto mode, which Claude Code 2.1.283 and newer
-start in, they work without asking. In Manual mode an agent stops at its first edit and waits for you; to change that,
-set `"permissions": {"defaultMode": "auto"}` in `~/.claude/settings.json`.
+The agents it starts have the permissions of your own Claude Code. Claude Code 2.1.283 and newer start in auto mode, and
+the agents work without asking. If yours starts in Manual mode, an agent stops at its first edit, and only you can say
+yes, at the computer. Then set `"permissions": {"defaultMode": "auto"}` in `~/.claude/settings.json`.
 
 ### orch-watch
 
@@ -425,7 +425,7 @@ Without Docker (Linux, bash, GNU coreutils, python3):
 
 ```bash
 python3 -m pip install pytest==8.3.3
-python3 -m pytest -q -p no:cacheprovider tests      # about three minutes
+python3 -m pytest -q -p no:cacheprovider tests      # about seven minutes
 ```
 
 [docs/testing.md](docs/testing.md) describes the tests, how to write a new one, and the check in real Herdr after a

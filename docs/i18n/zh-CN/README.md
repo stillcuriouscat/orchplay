@@ -222,19 +222,19 @@ orchplay 只装在你的机器上：每次调用时，外层脚本通过 ssh 把
      --prompt "Read CLAUDE.md, post an online message to #orchestrator, and start the watch."
    ```
    然后在 `#orchestrator` 里给它派活，例如：“In ~/code/app, fix the failing login test.”
-5. 装上例行事项（周一到周五 09:50、14:00、21:30；另外每天 02:00 做[夜间清理](#夜间清理)）：
+5. 装上例行事项：
    ```bash
    (crontab -l 2>/dev/null; sed "s|/path/to/checkout|$HOME/code/orchplay|" \
      ~/code/orchplay/orchestrator/crontab.example) | crontab -
    ```
-   `orch-tick` 和 `orch-refresh` 的日志在 `~/.local/state/orchestrator/tick.log`。同样这几行也装上了每分钟跑一次的 [`orch-watch`](#orch-watch)。
+   这会加五行：周一到周五 09:50、14:00、21:30 的例行；每天 02:00 的[夜间清理](#夜间清理)；每分钟跑一次的 [`orch-watch`](#orch-watch)。想停掉哪个，就用 `crontab -e` 删掉那一行。`orch-tick` 和 `orch-refresh` 的日志在 `~/.local/state/orchestrator/tick.log`。
 6. `orch retire` 关掉一个 agent 之前，agent 会在项目里写一份交接文件 `handoffs/HANDOVER_<时间>.md`。不想让这些文件进 git，就把 `handoffs/` 加进那个项目的 `.gitignore`。
 
 ### 总管可以做什么
 
 总管目录里的 `.claude/settings.json` 准许它：运行 `slack-dm` 和 `orch`；看 agent 的屏幕，读 `~/code` 下面你的项目；写它自己的文件，也就是 `todo.md`、`reflect/`、`handoffs/` 和它的指南 `CLAUDE.md`。别的操作要是会弹出权限确认框，就直接拒绝，总管接着干别的：没人在电脑前点“同意”，一个确认框就会让所有事停下。想让它多做一些，就在 `permissions.allow` 里加一条规则。
 
-总管启动的 agent，权限和你自己的 Claude Code 一样。Claude Code 2.1.283 和更新的版本一启动就是 auto 模式，agent 干活不用问。在 Manual 模式下，agent 第一次改文件就会停下等你；要改的话，在 `~/.claude/settings.json` 里写 `"permissions": {"defaultMode": "auto"}`。
+总管启动的 agent，权限和你自己的 Claude Code 一样。Claude Code 2.1.283 和更新的版本一启动就是 auto 模式，agent 干活不用问。如果你的一启动是 Manual 模式，agent 第一次改文件就会停下，只有你到电脑前才能点“同意”。那就在 `~/.claude/settings.json` 里写 `"permissions": {"defaultMode": "auto"}`。
 
 ### orch-watch
 
@@ -347,7 +347,7 @@ make test                                           # in Docker, as CI does
 
 ```bash
 python3 -m pip install pytest==8.3.3
-python3 -m pytest -q -p no:cacheprovider tests      # about three minutes
+python3 -m pytest -q -p no:cacheprovider tests      # about seven minutes
 ```
 
 [docs/testing.md](../../testing.md) 介绍这些测试、怎么写新测试，以及改了 `orch` 以后怎么在真的 Herdr 里检查。
