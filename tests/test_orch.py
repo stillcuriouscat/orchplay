@@ -351,6 +351,7 @@ def test_collect_prints_summary_above_input_box_and_posts_to_slack(env):
     assert "previous turn" not in r.stdout and "this turn's task" not in r.stdout
     slack = calls(env, "slack-dm")
     assert slack and "[blog · done]" in slack[0]["stdin"] and "#orchestrator" in slack[0]["args"]
+    assert "--no-question" in slack[0]["args"]  # a summary that offers "A) B)" is a report and must go out
 
 
 def test_collect_finds_slack_dm_next_to_its_own_directory(env):
@@ -419,7 +420,6 @@ def test_retire_runs_handoff_verifies_file_then_closes_pane(env):
     assert (row["name"], row["retired"]) == ("fixer", True)  # orch-watch does not miss a retired agent
 
 
-@pytest.mark.xfail(strict=True, reason="bug: orch retire types /handoff behind text the user has not sent")
 def test_retire_types_nothing_behind_text_that_was_not_sent(env):
     # Real run: "Create an empty file surprise.txt here, but only if" went in as "... but only if/handoff".
     project = str(env["home"] / "code/proj")

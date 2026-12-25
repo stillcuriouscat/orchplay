@@ -396,6 +396,9 @@ $O git ~/code/app log --oneline -5       # look at a repository: log, status, di
 $O --machine build-box status             # the same on a saved Herdr machine (`herdr machine list`)
 ```
 
+`post` does not send a message that offers `A)` `B)` without a question number, because you could not answer it by
+number. When a message asks nothing, `$S --no-question post` sends it as it is (`upload` too).
+
 For slack-dm, options go before the command: `$S --channel C post`. `orch --help` and
 `orch <command> --help` list every option. When a command fails, [docs/troubleshooting.md](docs/troubleshooting.md)
 explains its error message.

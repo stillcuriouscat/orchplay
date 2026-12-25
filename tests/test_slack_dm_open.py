@@ -278,9 +278,33 @@ def test_an_answer_comes_with_the_message_that_asked(chat):
     assert "asked" not in chatter
 
 
-def test_post_warns_about_options_that_have_no_question_number(slack):
+def test_options_without_a_question_number_are_not_sent(slack):
+    # A warning after the post made the agent send the message again, and the user got the same question twice.
+    fake, _ = slack
     r = post(slack, "Want me to commit it?\nA) yes  B) no")
-    assert r.returncode == 0 and "no question number" in r.stderr
+    assert r.returncode != 0 and fake.posts == []
+    assert "not sent" in r.stderr and "{N}.1" in r.stderr and "--no-question" in r.stderr
     for numbered in ("{N}.1 Commit it? A) yes  B) no", "I read plan A) and the notes."):
         r = post(slack, numbered)
-        assert r.returncode == 0 and "warning" not in r.stderr, r.stderr
+        assert r.returncode == 0, r.stderr
+    assert fake.posts[0].split()[1] == "#1"  # the message that was not sent used up no number
+
+
+def test_a_question_asked_before_keeps_its_number(slack):
+    fake, _ = slack
+    assert post(slack, "{N}.1 Commit it? A) yes  B) no").returncode == 0
+    r = post(slack, "Still waiting for you:\n1.1 Commit it? A) yes  B) no")
+    assert r.returncode == 0 and len(fake.posts) == 2, r.stderr
+    for never_asked in ("Python 3.8 is old. A) upgrade  B) leave it", "1.2 A) yes  B) no", "11.1 A) yes  B) no"):
+        assert post(slack, never_asked).returncode != 0, never_asked
+    assert len(fake.posts) == 2
+
+
+@pytest.mark.parametrize("host", [None, "testhost"])
+def test_a_message_that_asks_nothing_can_be_sent_anyway(wrapper, host):
+    fake, _, call = wrapper
+    text = "The two plans were A) rewrite it, B) patch it. I patched it."
+    assert call("post", stdin=text, host=host).returncode != 0
+    r = call("--no-question", "post", stdin=text, host=host)
+    assert r.returncode == 0 and len(fake.posts) == 1, r.stderr
+    assert fake.posts[0].endswith(text)

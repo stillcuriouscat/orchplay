@@ -88,7 +88,10 @@ HERDR = textwrap.dedent("""\
                 a["screen"] = a.pop("held")
             else:
                 a["held"] = a["screen"]
-                a["screen"] = herd["fresh_screen"].replace("\\n───", "\\n          draft stashed\\n───", 1)
+                if herd.get("classic"):  # that renderer writes the label at the end of a row under the box
+                    a["screen"] = herd["fresh_screen"] + "  used 93% of your limit ·… · draft stashed\\n"
+                else:
+                    a["screen"] = herd["fresh_screen"].replace("\\n───", "\\n          draft stashed\\n───", 1)
         if args[3] == "esc":
             move(a, "idle")
             a["screen"] = herd["fresh_screen"]  # the box is gone, the input box is drawn again
@@ -323,6 +326,14 @@ def test_an_agent_that_is_gone_while_it_worked_is_told(herd):
     herd.watch(3)
     [message] = herd.told()
     assert "x-fix" in message
+
+
+def test_an_agent_missing_at_one_look_only_is_not_told_as_gone(herd):
+    # One that has just finished and is being retired: its row in dispatch.jsonl comes a moment later.
+    installed(herd, "x-fix")
+    herd.set(herd.orchestrator())
+    herd.watch()
+    assert herd.told() == []
 
 
 def test_what_ended_before_the_first_run_is_not_news_but_a_box_is(herd):
@@ -600,6 +611,21 @@ def test_slack_messages_unread_for_two_minutes_are_pointed_out_and_stay_unread(h
     assert "20.1.A" in r.stdout, r.stderr  # nothing was marked read, and the command reads it as it is
 
 
+def test_the_slack_notice_says_that_the_user_does_not_see_the_screen(herd, slack):
+    # Real run: a small model wrote its question to the user only on its own screen.
+    names = [f"stuck-{i}" for i in range(12)]  # enough news to fill the message to its limit
+    for name in names:
+        herd.dispatch(name)
+    herd.set(herd.orchestrator(), *[agent(n, "blocked", seq=4) for n in names])
+    herd.watch()  # a box is told at the second look: the news and the notice then go out together
+    slack.history = [message(200)]
+    herd.watch(8)
+    messages = herd.read()["prompts"]
+    assert "the user does not see this screen" in messages[0] and "stuck-0" in messages[0]
+    assert all(len(m) <= 800 for m in messages), [len(m) for m in messages]  # longer: folded to "[Pasted text]"
+    assert all(sum(f"agent read {n} " in m for m in messages) == 1 for n in names)
+
+
 def test_slack_is_not_looked_at_while_the_orchestrator_works(herd, slack):
     herd.set(herd.orchestrator("working"), busy=True)
     slack.history = [message(200)]
@@ -673,21 +699,33 @@ def test_text_that_still_changes_or_an_orchestrator_at_work_is_left_alone(herd):
     assert herd.told() == [] and keys(herd) == []
 
 
-@pytest.mark.xfail(strict=True, reason="bug: stashed() looks under the input box; the label is above it")
-def test_a_stashed_shell_command_is_brought_back_by_the_watch(herd):
+# Claude Code 2.1.352 writes "draft stashed" above the input box in its full-screen renderer, and at the end of a row
+# under the box in its classic one.
+BOTH_SCREENS = pytest.mark.parametrize("classic", [False, True], ids=["full screen", "classic"])
+
+
+def with_a_stash(text, classic):
+    if classic:
+        return text + "  Opus | 4% of 1000k tokens                    draft stashed\n  auto mode on\n"
+    return text.replace(RULE, f"          draft stashed\n{RULE}", 1)
+
+
+@BOTH_SCREENS
+def test_a_stashed_shell_command_is_brought_back_by_the_watch(herd, classic):
     # Real Claude Code: a stashed `!` command does not come back by itself when a message is submitted.
     missed(herd)
-    herd.set(herd.orchestrator(text=screen().replace("❯\u00a0\n", "!\u00a0rm -rf build\n")), stays_stashed=True)
+    herd.set(herd.orchestrator(text=screen().replace("❯\u00a0\n", "!\u00a0rm -rf build\n")), stays_stashed=True,
+             classic=classic)
     herd.watch()
     herd.watch(ORCH_WATCH_WAIT="0")
     assert len(herd.told()) == 1 and keys(herd) == ["ctrl+s", "ctrl+s"]
     assert box_of(herd) == "!\u00a0rm -rf build"
 
 
-@pytest.mark.xfail(strict=True, reason="bug: stashed() looks under the input box; the label is above it")
-def test_text_is_not_stashed_over_one_the_user_has_stashed(herd):
+@BOTH_SCREENS
+def test_text_is_not_stashed_over_one_the_user_has_stashed(herd, classic):
     missed(herd)
-    herd.set(herd.orchestrator(text=screen(box=DRAFT).replace(RULE, f"          draft stashed\n{RULE}", 1)))
+    herd.set(herd.orchestrator(text=with_a_stash(screen(box=DRAFT), classic)))
     herd.watch()
     herd.watch(3, ORCH_WATCH_WAIT="0")
     assert herd.told() == [] and keys(herd) == []

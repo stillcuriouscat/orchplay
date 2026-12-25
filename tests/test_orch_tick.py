@@ -87,6 +87,21 @@ def test_the_routine_prompt_carries_the_date_and_time_it_was_sent(tick):
     assert re.match(r"\[Routine\] start \(\d{4}-\d{2}-\d{2} \w{3} \d{2}:\d{2}\)\. ", calls[0][4]), calls[0][4]
 
 
+def test_a_routine_that_was_typed_but_not_seen_taken_is_not_sent_a_second_time(tmp_path):
+    # orch prompt's exit 3. Counted as failed, orch-watch would send the same routine again.
+    kit, home = tmp_path / "kit", tmp_path / "home"
+    for path, text in (("orchestrator/bin/orch-tick", TICK.read_text()), ("orch/orch", "#!/bin/sh\nexit 3\n")):
+        (kit / path).parent.mkdir(parents=True)
+        (kit / path).write_text(text)
+        (kit / path).chmod(0o755)
+    home.mkdir()
+    r = subprocess.run(["bash", str(kit / "orchestrator/bin/orch-tick"), "midday"], capture_output=True, text=True,
+                       env={"HOME": str(home), "PATH": "/usr/bin:/bin"})
+    state = home / ".local/state/orchestrator"
+    assert r.returncode == 0 and "FAILED" not in (state / "tick.log").read_text()
+    assert not (state / "missed.tsv").exists()
+
+
 def test_failed_delivery_exits_nonzero(tick):
     r, _, log = tick("midday", HERDR_RC="1")
     assert "FAILED" in log

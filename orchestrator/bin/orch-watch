@@ -248,10 +248,14 @@ def api_error_due(state, now):
 
 
 def stashed():
-    """Whether Claude Code holds a stashed prompt: it says so under the input box."""
+    """Whether Claude Code holds a stashed prompt. It writes "draft stashed" at the right end of a row: above the input
+    box in its full-screen renderer, under the box in its classic one."""
     rows = visible().splitlines()
-    last = max((i for i, row in enumerate(rows) if orch.CLAUDE_RULE.match(row)), default=0)
-    return "draftstashed" in squeezed("".join(rows[last:]))
+    rules = [i for i, row in enumerate(rows) if orch.CLAUDE_RULE.match(row)]
+    if len(rules) < 2:
+        return False
+    top, bottom = rules[-2:]
+    return any(squeezed(row).endswith("draftstashed") for row in rows[max(top - 1, 0):top] + rows[bottom + 1:])
 
 
 def put_aside(state, box, now):
@@ -299,15 +303,19 @@ def deliver(state, me, now):
         state.pop("draft", None)
     elif not (idle and put_aside(state, box, now)):
         return
+    slack_part = ""
+    if slack:
+        slack_part = ("Unread on Slack. Run the command as it is, and answer on Slack, also with a question of yours (the "
+                      f"user does not see this screen):\n{slack}")
     parts = ["Your last turn stopped on an API Error. Please go on."] if api else []
     sent = []
     for item in state["queue"]:
-        if parts and len(" | ".join(parts + [item])) > MAX_MESSAGE - len(slack or ""):
+        if (parts or slack) and len(" | ".join(parts + [item])) > MAX_MESSAGE - len(slack_part):
             break
         parts.append(item)
         sent.append(item)
     if slack:
-        parts.append(f"Unread on Slack, run the command as it is:\n{slack}")
+        parts.append(slack_part)
     stamp = f"[Watch {datetime.datetime.fromtimestamp(now):%H:%M}]"
     text = f"{stamp} " + " | ".join(parts)
     # orch prompt sees that the agent took the message. Its exit 3 says typed, not seen taken: a turn that fails at once

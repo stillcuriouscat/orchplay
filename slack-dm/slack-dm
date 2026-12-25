@@ -3,6 +3,9 @@
 #   slack-dm [--channel C] [--as NAME] post < text          send one message, prefixed "#<n> [NAME · <dir>]";
 #                                                           prints "#<n> <ts>"
 #   slack-dm [--channel C] [--as NAME] upload FILE < text   share FILE (e.g. a demo video) with text as its message
+#   slack-dm [--channel C] [--as NAME] --no-question post < text
+#                                                           a message that offers A) B) with no question number is
+#                                                           not sent; this sends one that asks nothing (upload too)
 #   slack-dm [--channel C] [--as NAME] poll                 print the human's new messages as JSON lines, then mark
 #                                                           them read
 #   slack-dm [--channel C] [--as NAME] watch [--until TIME] [--interval SEC] [--remind SEC]
@@ -48,11 +51,13 @@ HOST=$(setting SLACK_DM_HOST "")
 [[ $HOST == local ]] && HOST=""
 CHANNEL=$(setting SLACK_DM_CHANNEL dm)
 AS=$(setting SLACK_DM_AS "Claude Code")
+NO_QUESTION=()
 PY=$(dirname "$(readlink -f "$0")")/slack_dm.py
 while [[ ${1:-} == --* ]]; do
   case $1 in
     --channel) CHANNEL=$2; shift 2 ;;
     --as) AS=$2; shift 2 ;;
+    --no-question) NO_QUESTION=(--no-question); shift ;;
     *) break ;;
   esac
 done
@@ -171,7 +176,7 @@ case ${1:-} in
   post)
     [[ $# -eq 1 ]] || extra post "$2"
     text="[$WHO] $(cat)"
-    helper post "$(printf '%s' "$text" | base64 | tr -d '\n')"
+    helper post ${NO_QUESTION[@]+"${NO_QUESTION[@]}"} "$(printf '%s' "$text" | base64 | tr -d '\n')"
     ;;
   upload)
     # slack_dm.py only shares (and then deletes) files in its own upload directory, so a copy goes there first;
@@ -192,7 +197,7 @@ case ${1:-} in
       # on the host unquoted, so a space or $(...) in the file name split the path or ran there. Quoted here instead.
       ssh "${SSH_OPTS[@]}" "$HOST" "cat > $(quote "$dir/$name")" <"$file"
     fi
-    helper upload "$name" "$(printf '%s' "$text" | base64 | tr -d '\n')"
+    helper upload "$name" ${NO_QUESTION[@]+"${NO_QUESTION[@]}"} "$(printf '%s' "$text" | base64 | tr -d '\n')"
     ;;
   poll)
     [[ $# -eq 1 ]] || extra poll "$2"

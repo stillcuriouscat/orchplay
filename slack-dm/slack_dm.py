@@ -322,6 +322,20 @@ def questions_in(text):
     return found
 
 
+def refuse_unnumbered(ch, text):
+    """Stop before a message that offers A) B) with no question number goes out: the user could not answer it by number.
+    Its own {N}.k counts, and so does the number of a question asked before."""
+    if not all(re.search(rf"(?<![A-Za-z0-9]){x}[)）]", text) for x in "AB") or questions_in(text):
+        return
+    asked = {q for e in entries(ch) if e["kind"] == "sent" for q in questions_in(e["text"])}
+    if any(re.search(rf"(?<![0-9.]){re.escape(q)}(?![0-9])", text) for q in asked):
+        return
+    raise SystemExit("not sent: the message offers A) B) but has no question number, so the user could not answer by "
+                     "number. Write each question at the start of a line as {N}.1, {N}.2, ... and post it again; a "
+                     "question asked before keeps its old number (see `slack-dm open`). If the message asks nothing, "
+                     "send it as it is with --no-question before post.")
+
+
 def entries(ch):
     """This channel's lines of dm.log."""
     try:
@@ -462,6 +476,8 @@ def command(name, who, cmd):
         # "{N}" stands for this message's number, so questions can be written {N}.1, {N}.2 before it is known.
         text = base64.b64decode(sys.argv[-1]).decode().strip().replace("{N}", str(n))
         text = f"#{n} {text}"
+        if "--no-question" not in sys.argv[4:-1]:
+            refuse_unnumbered(ch, text)
         if path != DM_STATE:  # channel messages reach the phone only when they mention the human
             text = f"<@{USER}> {text}"
         # The number is used up before the message goes out. Slack can post it while its answer does not arrive in
@@ -489,9 +505,6 @@ def command(name, who, cmd):
             more["at"] = time.time()
         log("sent", ch, text, r["ts"] if cmd == "post" else None, **more)
         print(f"#{n} {r['ts']}")
-        if all(re.search(rf"(?<![A-Za-z0-9]){x}[)）]", text) for x in "AB") and not questions_in(text):
-            print(f"warning: #{n} offers A) B) but has no question number, so the user cannot answer by number and "
-                  "`open` will not list it. Write each question as {N}.1, {N}.2, ...", file=sys.stderr)
     elif cmd in ("peek", "ack"):
         now = time.time()
         if s.get("poller", who) != who and now - s.get("polled_at", 0) < LEASE:

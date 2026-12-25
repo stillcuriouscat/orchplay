@@ -57,7 +57,8 @@ $S --channel '#proj-api' --as Codex post
   for a message the user wrote (the same test `poll` uses: their member ID and no `bot_id`). It changes no message
   number, read position or poller, so it works while another agent polls the channel.
 - Write the questions in a message as `{N}.1`, `{N}.2`: `post` replaces `{N}` with the number of this message, so
-  you never guess the next number. `post` warns when a message offers `A)` `B)` without such a number.
+  you never guess the next number. `post` does not send a message that offers `A)` `B)` without such a number or
+  the number of a question asked before. For a message that asks nothing, put `--no-question` before `post`.
 - Delivery is "in your hands, then marked read". Only `poll` and `watch --once` mark messages read: they mark them
   after printing them, and you get their whole output when they end. A reply that was printed but not marked read
   (the link dropped) comes again on the next poll; one that could not be printed (the reader was gone) stays unread.

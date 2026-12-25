@@ -328,6 +328,8 @@ $O git ~/code/app log --oneline -5       # look at a repository: log, status, di
 $O --machine build-box status             # the same on a saved Herdr machine (`herdr machine list`)
 ```
 
+带 `A)` `B)` 却没有题号的消息，`post` 不会发出去，因为你没法按题号回答。消息其实没在问问题时，用 `$S --no-question post` 原样发出（`upload` 也一样）。
+
 slack-dm 的选项写在命令前面：`$S --channel C post`。`orch --help` 和 `orch <命令> --help` 会列出全部选项。命令失败时，[docs/troubleshooting.md](../../troubleshooting.md) 解释它的报错信息。
 
 ## slack-dm 是怎么工作的

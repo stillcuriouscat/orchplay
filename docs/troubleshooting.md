@@ -33,6 +33,7 @@ named here are read on that machine. For the usual setup mistakes, the line unde
 | `<name> is polling this channel; use another channel (...)` | Another `--as` identity polled this channel in the last 120 seconds. Give each agent its own channel. If that agent is gone, wait two minutes. |
 | `no such file: <path>` (exit code 2) | `upload` got a path that does not exist. |
 | `unexpected argument after <command>: <arg> (...)` (exit code 2) | Options such as `--channel` and `--as` go before the command: `slack-dm --channel C post`, not `slack-dm post --channel C`. |
+| `not sent: the message offers A) B) but has no question number, ...` | Write each question as `{N}.1`, `{N}.2`, ... so the answer can name it. A message that asks nothing: `slack-dm --no-question post`. |
 | `no message <ts> in <channel>` | `get` found no top-level message with that ts in that channel. |
 | `no question <n.k>` | `close` got a number that no message in this channel used for a question, so it closed nothing. |
 | `nothing posted or polled in #<name> yet; ...` | `open` and `close` do not ask Slack, so they know a `#name` only after a `post` or `poll` with that name. For a log from before, use the channel ID. |

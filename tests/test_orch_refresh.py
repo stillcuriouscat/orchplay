@@ -190,6 +190,7 @@ def test_after_the_load_it_is_told_to_answer_the_user_again(refresh):
     # Real run: /load-handover ends with "stop and wait", and the user's next answer on Slack got no reply.
     [*_, resume] = [text for _, text in refresh().messages]
     assert "when the user writes, at any hour" in resume and "answer on Slack" in resume
+    assert "The user does not see this screen" in resume  # real run: a question written only there is never read
 
 
 def test_without_a_new_handoff_nothing_is_cleared(refresh):

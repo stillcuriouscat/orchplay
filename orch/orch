@@ -339,14 +339,18 @@ def send_task(name, prompt, timeout_s=60, before=None, confirm=False, info=None)
     return "task sent"
 
 
+def refuse_unsent(name, info):
+    """Stop when the input box holds what the user has typed and not sent: it would go in with our text."""
+    unsent = info.get("agent") == "claude" and typed_in_box(name)
+    if unsent:
+        sys.exit(f"{name}: its input box holds text that was not sent, so nothing was typed: "
+                 f"«{' '.join(unsent.split())[:80]}». Send or clear it there first.")
+
+
 def cmd_prompt(a):
     info = agent_info(a.name)
     claude = info.get("agent") == "claude"
-    # What the user has typed and not sent would go in with the text, and be done too.
-    unsent = claude and typed_in_box(a.name)
-    if unsent:
-        sys.exit(f"{a.name}: its input box holds text that was not sent, so nothing was typed: "
-                 f"«{' '.join(unsent.split())[:80]}». Send or clear it there first.")
+    refuse_unsent(a.name, info)
     try:
         outcome = send_task(a.name, a.text, confirm=claude, info=info)
     except NotTaken as e:
@@ -599,7 +603,7 @@ def post_summary(name, status, summary):
     """Post one summary with slack-dm; on failure say why on stderr and return False."""
     text = f"[{name} · {status}]\n```\n{summary}\n```"
     try:
-        r = subprocess.run([str(SLACK), "--channel", SLACK_CHANNEL, "--as", "Orchestrator", "post"],
+        r = subprocess.run([str(SLACK), "--channel", SLACK_CHANNEL, "--as", "Orchestrator", "--no-question", "post"],
                            input=text, text=True, capture_output=True)
     except OSError as e:
         why = f"cannot run {SLACK}: {e.strerror}"
@@ -657,6 +661,7 @@ def cmd_retire(a):
         sys.exit(f"{a.name} is still working; retire it after it settles")
     if info["agent_status"] == "blocked":
         keep_open_blocked(a.name)  # herdr refuses to type into a question, so /handoff cannot be sent
+    refuse_unsent(a.name, info)
     # Only a file written after this moment is this agent's handoff: an older one may be another agent's in the same
     # project (`orch retire a; orch retire b`), and taking it would close an agent that wrote none.
     started = time.time()
