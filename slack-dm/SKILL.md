@@ -115,7 +115,8 @@ prompt says: use the slack-dm skill, post an online message, watch until <absolu
 - `open` counts `20.1.A`, `20.1A`, `20.1 A` and `20A` as answers, and in the thread of a message also `A` (when it
   has one question) or `1A 2B`. It does not guess: **an answer in words stays open until you `close` it**; do the
   same for a question you withdraw or ask again under a new number. A message of the user stays listed until you
-  post after reading it. To remind the user, post the lines of `open` again with their old numbers.
+  post after reading it. `open` sees only what `poll` or `watch` has fetched, so `poll` first. To remind the
+  user, post the lines of `open` again with their old numbers.
 - A number is never used twice. When Slack refuses a message, its number is free again. When Slack's answer does
   not arrive (a timeout, a dropped connection), the post fails with `#N may have been posted; the next message is
   #N+1`: the user may have #N, so do not resend it as is. Check the channel or ask, and if you resend, the text gets

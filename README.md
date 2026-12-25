@@ -80,8 +80,8 @@ The prefix `[Claude Code · billing]` says which agent wrote it and in which pro
 ### What is still waiting
 
 `slack-dm open` lists the questions you have not answered and the messages you sent that got no reply. It works them
-out from its own log and does not ask Slack. After the example above, say you answer only `20.1.A` and ask for one
-more thing:
+out from its own log and does not ask Slack, so it knows what `poll` or `watch` has fetched. After the example
+above, say you answer only `20.1.A` and ask for one more thing:
 
 ```text
 $ slack-dm open
