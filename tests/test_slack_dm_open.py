@@ -90,6 +90,12 @@ def test_nothing_open(chat):
     ("1A", ["2.1"]),
     ("1a 2B", []),
     ("2.A", ["1.1", "1.2"]),
+    ("2 A", ["1.1", "1.2"]),
+    ("2 a.", ["1.1", "1.2"]),
+    ("１　Ａ", ["2.1"]),                       # full-width, with a full-width space
+    ("1 A, 2 B", []),
+    ("1 a 2 b", []),
+    ("1 A\nthe rest later", ["2.1"]),
     ("1.1.A about the column, give me a minute", ["1.2", "2.1"]),
 ])
 def test_the_ways_of_writing_an_answer(chat, answer, left):
@@ -109,6 +115,9 @@ def test_the_ways_of_writing_an_answer(chat, answer, left):
     "the 2G plan",
     "the file is 2.1GB",
     "v1.1a is out",
+    "1 a few things first",
+    "I am back at 1 a.m.",                    # not message 1, option A
+    "run 2 A/B tests on it",
     "see 3.1.1.A",
 ])
 def test_an_answer_that_is_not_certain_leaves_the_question_open(chat, said):

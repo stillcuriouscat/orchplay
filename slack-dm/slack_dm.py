@@ -276,10 +276,10 @@ def reply_to(m):
 
 # --- open and close: what still waits, worked out from dm.log ------------------------------------------------------
 
-# "20.1.A", "20.1A", "20.1 A", and "20A" for every question of #20. A letter after a space answers only when nothing
-# but punctuation or another number follows: in "20.1 a few things first" it is a word.
+# "20.1.A", "20.1A", "20.1 A", and "20A" or "20 A" for every question of #20. A letter after a space answers only when
+# nothing but punctuation or another number follows: "20 a few things", "5 a.m." and "2 A/B tests" answer nothing.
 ANSWER = re.compile(r"(?<![0-9A-Za-z.])(\d+)(?:[.。](\d+))?"
-                    r"(?:[.。、]?([A-D])(?![0-9A-Z])| +[A-D](?=[ \t]*(?:$|[\n,;.!?)/。、]|\d)))", re.I)
+                    r"(?:[.。、]?[A-D](?![0-9A-Z])| +[A-D](?=[ \t]*(?:$|[./](?![A-Za-z])|[\n,;!?)。、]|\d)))", re.I)
 # A thread reply made of nothing but letters, each with or without a question number: "A", "1A 2B".
 SHORT = r"(?:(\d{1,2})[.。、 ]?)?[A-D](?![0-9A-Z])[\s,;.。、]*"
 
@@ -296,7 +296,7 @@ def answered(text, thread, asked):
             elif len(own) == 1:  # a bare letter says which question only when there is one
                 refs += own
     else:
-        refs = [f"{n}.{k}" if k else n for n, k, letter in ANSWER.findall(text) if k or letter]
+        refs = [f"{n}.{k}" if k else n for n, k in ANSWER.findall(text)]
     return [q for q in asked if q in refs or q.split(".")[0] in refs]
 
 

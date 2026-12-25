@@ -92,8 +92,9 @@ Messages from the user with no reply yet:
 12-24 15:02  20.1.A, and check the disk too
 ```
 
-- An answer is `20.1.A`, `20.1A` or `20.1 A`, in either case, several in one message if you like. `20A` answers
-  every question of #20 with A.
+- An answer is `20.1.A`, `20.1A` or `20.1 A`, in either case, several in one message if you like. `20A` or `20 A`
+  answers every question of #20 with A. A letter after a space counts only when punctuation, another number or the
+  end of the line follows it: `20 a few things` answers nothing.
 - In a reply to the thread (also sent to the channel), `A` answers a message that has one question, and `1A 2B`
   answer its questions 1 and 2.
 - What the program cannot be sure of stays open. When you answer in your own words, or a question no longer matters,

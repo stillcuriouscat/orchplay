@@ -112,8 +112,9 @@ prompt says: use the slack-dm skill, post an online message, watch until <absolu
   give options as A, B, C, D. The user can answer several
   messages in one reply, e.g. `20.3.A 21.1.B`. Map each answer back to its question before you act.
 - Refer to earlier messages by number, e.g. "see #18".
-- `open` counts `20.1.A`, `20.1A`, `20.1 A` and `20A` as answers, and in the thread of a message also `A` (when it
-  has one question) or `1A 2B`. It does not guess: **an answer in words stays open until you `close` it**; do the
+- `open` counts `20.1.A`, `20.1A`, `20.1 A`, `20A` and `20 A` as answers (a letter after a space only when
+  punctuation, a number or the end of the line follows), and in the thread of a message also `A` (when it has one
+  question) or `1A 2B`. It does not guess: **an answer in words stays open until you `close` it**; do the
   same for a question you withdraw or ask again under a new number. A message of the user stays listed until you
   post after reading it. `open` sees only what `poll` or `watch` has fetched, so `poll` first. To remind the
   user, post the lines of `open` again with their old numbers.
