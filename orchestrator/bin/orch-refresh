@@ -10,6 +10,7 @@ ORCH_REFRESH_UNTIL   give up when it is still busy at this time of day, HH:MM (d
 Log: ${ORCH_STATE_DIR:-~/.local/state/orchestrator}/tick.log; when it stops, also a desktop notification and exit 1.
 """
 import datetime
+import fcntl
 import json
 import os
 import subprocess
@@ -46,8 +47,10 @@ def stop(why):
 
 
 def wait_free(deadline, why, own_step=False):
-    """Wait until the orchestrator is idle or done; return what herdr says about it. Stop with `why` at the deadline.
-    While it runs a step of ours, a permission question nobody answers is refused, and "refused" is set in the result."""
+    """Wait until the orchestrator is idle or done; return what herdr says about it. Stop with `why` at the deadline, or
+    without a `why` return None.
+    While it runs a step of ours, a permission question nobody answers is refused; then "refused" is set in the result.
+    """
     asked_since, refused = None, False
     while True:
         r = subprocess.run(["herdr", "agent", "get", AGENT], capture_output=True, text=True)
@@ -57,7 +60,7 @@ def wait_free(deadline, why, own_step=False):
         if info["agent_status"] in ("idle", "done"):
             return dict(info, refused=refused)
         if time.monotonic() >= deadline:
-            stop(why)
+            return stop(why) if why else None
         if own_step and info["agent_status"] == "blocked":
             asked_since = time.monotonic() if asked_since is None else asked_since
             if time.monotonic() - asked_since >= QUESTION_TIMEOUT:
@@ -67,6 +70,18 @@ def wait_free(deadline, why, own_step=False):
         else:
             asked_since = None
         time.sleep(10)
+
+
+def take_over(lock, deadline, why):
+    """Wait until it is free and hold orch-watch's lock: what orch-watch said now would be lost with /clear. Without the
+    lock while it is busy: that can take until the morning, and orch-watch has work to do then."""
+    while True:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        info = wait_free(time.monotonic(), None)
+        if info:
+            return info
+        fcntl.flock(lock, fcntl.LOCK_UN)
+        wait_free(deadline, why)
 
 
 def step(message):
@@ -90,7 +105,8 @@ def main():
     deadline = time.monotonic() + (until - now).total_seconds()
     busy = f"{AGENT} was still busy at {UNTIL}; nothing was cleared"
 
-    project = Path(wait_free(deadline, busy)["cwd"])
+    lock = open(LOG.with_name("watch.lock"), "w")
+    project = Path(take_over(lock, deadline, busy)["cwd"])
     report = f"reflect/{now:%F}.md"
     step(f"[Routine] reflect ({now:%F %a %H:%M}). Run it as the \"Routines\" section of your CLAUDE.md describes, "
          f"and write the result to {report}.")
@@ -104,7 +120,7 @@ def main():
             stop("/handoff wrote no new handoffs/HANDOVER_*.md; the context was NOT cleared")
         # One more look right before /clear: the user may be talking with it. What was said after the handoff would
         # be lost, so it gets a new handoff.
-        if wait_free(deadline, busy).get("completion_seq") == handed_off.get("completion_seq"):
+        if take_over(lock, deadline, busy).get("completion_seq") == handed_off.get("completion_seq"):
             break
         if time.monotonic() >= deadline:
             stop(busy)

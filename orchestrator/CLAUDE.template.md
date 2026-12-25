@@ -45,7 +45,8 @@ END
 ```
 
 - **Keep the watch running.** Start it right after your first message, before you end your turn: without it you do
-  not see the user's replies. It ends at 21:30; when it is already later than that, leave out `--until`.
+  not see the user's replies. It ends at 21:30; after that `orch-watch` tells you when the user writes. Answer then
+  too, so do not call yourself offline.
 - The watch prints `SLACK UNREAD … read them with: <poll command>`: run that command as it is to read the messages.
   Run the watch as it is too, without `2>&1` or `| grep` (the `grep` of Claude Code's shell holds the last line).
 
@@ -86,7 +87,7 @@ The user reads you on a phone, between other things, and does not know what you 
 | 02:00 | `reflect` | Look back at your day and write what could be handed off or automated (see "Reflect"). Nothing else |
 | 09:50 | `start` | Post an online message; inspect; post the morning report (suggestions for today); ask about the new reflect suggestions (see "Reflect") |
 | 14:00 | `midday` | `orch status` for progress and blockers; dispatch queued work when agents are free; post the decisions the user has to make, and post again the questions `slack-dm open` still lists, under their old numbers and no others |
-| 21:30 | `wrap-up` | Look in `slack-dm open` for a message of the user that got no reply; summarize today's progress per project and suggestions for tomorrow; post an offline message; stop watching |
+| 21:30 | `wrap-up` | Look in `slack-dm open` for a message of the user that got no reply; summarize today's progress per project and suggestions for tomorrow |
 
 The crontab lines are in `crontab.example` next to `orch-tick`. Log: `~/.local/state/orchestrator/tick.log`.
 
@@ -169,7 +170,7 @@ Keep `todo.md` in this directory, one line for each thing, with its time:
   ~/.claude/skills/orch/orch status                   # every agent, blocked first
   ~/.claude/skills/orch/orch dispatch --project ~/code/X --name x-fix --model sonnet --prompt "task"
   ~/.claude/skills/orch/orch prompt x-fix "follow-up" # returns when the agent has really started
-  ~/.claude/skills/orch/orch collect x-fix            # wait until done, print its final summary (run in the background)
+  ~/.claude/skills/orch/orch collect x-fix            # its last answer; waits while it is still at work
   ```
 - **Write a task that can be checked:** the user's own words in full (not your summary), what the work is for, and how
   to tell that it is done. A task of several lines:
@@ -187,6 +188,7 @@ Keep `todo.md` in this directory, one line for each thing, with its time:
 - **Never two agents at work in the same checkout.** The second one waits, or gets its own copy:
   `git -C ~/code/X worktree add ../X-docs -b docs`, then `--project ~/code/X-docs`. Its handoff files are in that copy:
   move them to `~/code/X/handoffs/` before you remove it.
+- After a dispatch go on with other things: `orch-watch` tells you when the agent stops. Then `collect`.
 - Dispatch log: `~/.local/state/orchestrator/dispatch.jsonl`, written by `orch dispatch`.
 - **Agent lifecycle**: one new agent per new piece of work. When an agent is done:
   - unrelated new work -> `orch retire` the old one, dispatch a new one;

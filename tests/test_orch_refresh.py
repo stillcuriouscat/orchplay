@@ -14,7 +14,7 @@ REFRESH = Path(__file__).resolve().parent.parent / "orchestrator" / "bin" / "orc
 
 FAKE_HERDR = textwrap.dedent(r"""
     #!/usr/bin/env python3
-    import json, os, re, sys
+    import fcntl, json, os, re, sys
     fake = os.environ["FAKE_DIR"]
     conf = json.load(open(fake + "/conf.json"))
     state = json.load(open(fake + "/state.json"))
@@ -25,6 +25,15 @@ FAKE_HERDR = textwrap.dedent(r"""
     def save():
         json.dump(state, open(fake + "/state.json", "w"))
 
+    def watch_may_run():
+        # what orch-watch, which cron starts every minute, does first: take its lock or leave
+        try:
+            fcntl.flock(open(os.environ["HOME"] + "/.local/state/orchestrator/watch.lock", "w"),
+                        fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return True
+        except OSError:
+            return False
+
     if args[:2] == ["agent", "get"]:
         status = state["status"]
         # Only orch-refresh's own looks count as time passing, not those orch makes while it sends.
@@ -34,6 +43,7 @@ FAKE_HERDR = textwrap.dedent(r"""
                 status = "blocked"
             if conf["busy"] == -1 or state["looks"] <= conf["busy"]:
                 status = "working"
+                open(fake + "/watch.jsonl", "a").write(json.dumps(["busy", watch_may_run()]) + "\n")
             if state["user_talks"] == 1:      # the look right after /handoff settled: still free
                 state["user_talks"] = 2
             elif state["user_talks"] == 2:    # the next one: the user is talking with it
@@ -52,6 +62,7 @@ FAKE_HERDR = textwrap.dedent(r"""
         sys.stdout.write(state["screen"])
     elif args[:2] == ["agent", "prompt"]:
         text = args[3]
+        open(fake + "/watch.jsonl", "a").write(json.dumps([text.split(" (")[0], watch_may_run()]) + "\n")
         with open(fake + "/sent.jsonl", "a") as f:
             f.write(json.dumps([args[2], text]) + "\n")
         if text == "/clear":
@@ -122,6 +133,7 @@ def refresh(tmp_path):
         r.messages = rows("sent.jsonl")
         r.sent = [text.split(" (")[0] for _, text in r.messages]
         r.notified = rows("notified.jsonl")
+        r.watch = rows("watch.jsonl")
         r.log = log.read_text() if log.exists() else ""
         r.guide = fake / "guide"
         return r
@@ -146,6 +158,15 @@ def test_a_busy_orchestrator_is_waited_for(refresh):
     r = refresh(busy=5, ORCH_AGENT="boss")
     assert r.returncode == 0, r.stderr + r.log
     assert r.sent == FULL and {agent for agent, _ in r.messages} == {"boss"}
+
+
+def test_orch_watch_says_nothing_during_the_steps_but_still_works_while_the_refresh_waits(refresh):
+    # What orch-watch tells the orchestrator between /handoff and /clear would be cleared with the rest, and nobody
+    # would hear that an agent was done. While it is only busy, perhaps until the morning, it must hear it.
+    r = refresh(busy=3)
+    assert r.returncode == 0, r.stderr + r.log
+    # The first look holds the lock for a moment, so that nothing gets in between the look and the first step.
+    assert r.watch == [["busy", False], ["busy", True], ["busy", True]] + [[step, False] for step in FULL]
 
 
 def test_an_orchestrator_that_stays_busy_keeps_its_context(refresh):

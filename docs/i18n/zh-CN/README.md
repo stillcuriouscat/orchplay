@@ -9,15 +9,15 @@
 - **你只和一个 agent 说话。** 总管把活派给 Claude Code、Codex 和 omp，并且跟进。agent 收工前写下活干到哪了，下一个能接着做。（[怎么用](#怎么用)）
 - **你在手机上回答。** 报告、问题和演示视频都发到 Slack，用平常的话写。每个选项都写明选了会怎样。（[配置 slack-dm](#配置-slack-dm)）
 - **每条消息、每个问题都有编号。** 过几个小时，一行回 `20.1.A 21.1.B`，每个答案都找得到它的问题。（[例子](#带编号的对话)）
-- **问题不会漏。** 你还没回的都在一张单子上，每个工作日 14:00 会再发一遍。（[例子](#带编号的对话)）
+- **问题不会漏。** 你还没回的都在一张单子上，每个工作日 14:00 会再发一遍。（[还有什么没回](#还有什么没回)）
 - **每个工作日看三遍你的项目。** 早上一份报告，中午看一眼，晚上一份总结。（[配置总管](#配置总管)）
-- **agent 停了，不会干等几个小时。** agent 做完了、卡住了、有事要问，总管一两分钟内就知道：核对结果、让它接着干，或者把问题转给你。（[配置总管](#配置总管)）
-- **总管自己会爬起来。** 一个小脚本每分钟看它一眼。总管卡住或退出了，小脚本就把它重新启动，错过的报告和巡检也会补上。（[配置总管](#配置总管)）
+- **agent 停了，不会干等几个小时。** agent 做完了、卡住了、有事要问，总管两分钟内就知道：核对结果、让它接着干，或者把问题转给你。（[orch-watch](#orch-watch)）
+- **总管自己会爬起来。** 一个小脚本每分钟看它一眼。总管卡住或退出了，小脚本就让它重新动起来，错过的例行事项也会补上。（[orch-watch](#orch-watch)）
 - **活先检查过，才给你看。** 另一个 agent 拿你当初写的原话对照，不够好的退回去。（[派活](../../../orchestrator/CLAUDE.template.md#dispatch)）
 - **小活用小模型。** 额度快用完时，少开几个 agent。两个 agent 不会同时在同一份代码里干活。（[派活](../../../orchestrator/CLAUDE.template.md#dispatch)）
 - **答应的事算数。** 总管说了“中午做”，就写进 `todo.md`，每次例行都先看它。（[答应的事](../../../orchestrator/CLAUDE.template.md#promises-and-queued-work)）
 - **哪些事它能自己定，你说了算。** 一开始只有三样：你派过的活的下一步、把活退回去、重启卡住的 agent。花钱、删东西、对外发布之前都先问你。你点了头，单子才加长。（[总管决定什么](../../../orchestrator/CLAUDE.template.md#what-you-decide)）
-- **每天夜里重新开始。** 对话越长，agent 越慢、越爱忘事。所以总管写下活干到哪了，再开一段新的对话。早上告诉你哪些杂活可以交给脚本或 agent。（[配置总管](#配置总管)）
+- **每天夜里重新开始。** 对话越长，agent 越慢、越爱忘事。所以总管写下活干到哪了，再开一段新的对话。早上告诉你哪些杂活可以交给脚本或 agent。（[夜间清理](#夜间清理)）
 
 ![orchplay 演示，20 秒：总管在 Herdr 里把一件活派给 omp agent，检查做完的活，只有该你决定时才在 Slack 上问](../../orchplay-demo.gif)
 
@@ -56,7 +56,7 @@ orchplay 把这些管理交给一个 agent。标准你定，决定你做，其�
 | [`orch/`](../../../orch/) | 给总管用的 skill 加命令行工具：看 Herdr 里每个 agent 的状态，派活（工作区、标签页、agent、任务），追问，收结果，写好交接再收工。 | Herdr、python3 |
 | [`handoff/`](../../../handoff/) | 一个 skill：agent 把活做到哪了写进项目的 `handoffs/`。`orch retire` 会运行它。 | git |
 | [`load-handover/`](../../../load-handover/) | 一个 skill：新的 agent 读最新的交接文件，再和 git 核对。`orch dispatch --load-handover` 会运行它。 | git |
-| [`orchestrator/`](../../../orchestrator/) | 总管操作指南（它的 `CLAUDE.md`）的模板；`orch-tick`，cron 用它给总管发每天的例行事项；`orch-refresh`，每天夜里给总管换一个干净的上下文。 | cron、Herdr |
+| [`orchestrator/`](../../../orchestrator/) | 总管操作指南（它的 `CLAUDE.md`）的模板，和三个给 cron 用的脚本：`orch-tick` 给总管发每天的例行事项；`orch-watch` 在 agent 停下时告诉总管，也让总管自己不停下；`orch-refresh` 每天夜里给总管换一个干净的上下文。 | cron、Herdr |
 
 ## 带编号的对话
 
@@ -232,7 +232,7 @@ orchplay 只装在你的机器上：每次调用时，外层脚本通过 ssh 把
 
 ### 总管可以做什么
 
-总管目录里的 `.claude/settings.json` 准许它：运行 `slack-dm` 和 `orch`；读 `~/code` 下面你的项目；写它自己的文件，也就是 `todo.md`、`reflect/`、`handoffs/` 和它的指南 `CLAUDE.md`。别的操作要是会弹出权限确认框，就直接拒绝，总管接着干别的：没人在电脑前点“同意”，一个确认框就会让所有事停下。想让它多做一些，就在 `permissions.allow` 里加一条规则。
+总管目录里的 `.claude/settings.json` 准许它：运行 `slack-dm` 和 `orch`；看 agent 的屏幕，读 `~/code` 下面你的项目；写它自己的文件，也就是 `todo.md`、`reflect/`、`handoffs/` 和它的指南 `CLAUDE.md`。别的操作要是会弹出权限确认框，就直接拒绝，总管接着干别的：没人在电脑前点“同意”，一个确认框就会让所有事停下。想让它多做一些，就在 `permissions.allow` 里加一条规则。
 
 总管启动的 agent，权限和你自己的 Claude Code 一样。Claude Code 2.1.283 和更新的版本一启动就是 auto 模式，agent 干活不用问。在 Manual 模式下，agent 第一次改文件就会停下等你；要改的话，在 `~/.claude/settings.json` 里写 `"permissions": {"defaultMode": "auto"}`。
 
@@ -271,9 +271,9 @@ You  31.1.A 31.2.B
 
 回 A，总管把活派给一个 agent。回 B，它记进 `reflect/declined.md`，以后不再提。
 
-交接没写出来就绝不清空。这几步里要是弹出权限确认框，等 5 分钟没人点，`orch-refresh` 就按 Esc 拒绝掉。到 08:00 总管还在忙，或者某一步失败，`orch-refresh` 就停下，把原因写进 `tick.log`，弹一个桌面通知；第二天的早报也会说。
+交接没写出来就绝不清空。这几步里要是弹出权限确认框，等 5 分钟没人点，`orch-refresh` 就按 Esc 拒绝掉。这几步里 `orch-watch` 不送消息，免得消息跟着上下文一起被清掉。到 08:00 总管还在忙，或者某一步失败，`orch-refresh` 就停下，把原因写进 `tick.log`，弹一个桌面通知；第二天的早报也会说。
 
-如果你在这个功能加进来之前就配好了总管：把第 2 步再做一遍，把你自己改过的地方补回这两个文件，再用 `crontab -e` 加上 `orchestrator/crontab.example` 里 `orch-refresh` 那一行。
+如果你在 `orch-watch` 和 `orch-refresh` 加进来之前就配好了总管：把第 2 步再做一遍，把你自己改过的地方补回这两个文件，再用 `crontab -e` 加上 `orchestrator/crontab.example` 里它们那两行。
 
 ### orch 的设置
 

@@ -13,15 +13,14 @@ your other agents, and only the decisions that are yours reach you, on Slack.
 - **Every message and every question has a number.** You answer `20.1.A 21.1.B` in one line, hours later, and each
   answer finds its question. ([Example](#numbered-conversations))
 - **No question gets lost.** What you have not answered is on one list, and comes again every workday at 14:00.
-  ([Example](#numbered-conversations))
+  ([What is still waiting](#what-is-still-waiting))
 - **It checks on your projects three times a workday.** A morning report, a look at midday, a summary in the evening.
   ([Set up the orchestrator](#set-up-the-orchestrator))
-- **A stopped agent does not sit there for hours.** When one is done, stuck or has a question, the orchestrator knows
-  within a minute or two. It checks the result, gets the agent going again, or passes the question on to you.
-  ([Set up the orchestrator](#set-up-the-orchestrator))
+- **A stopped agent does not sit there for hours.** When one is done, stuck or has a question, the orchestrator hears of
+  it within two minutes. It checks the result, gets the agent going again, or passes the question on to you.
+  ([orch-watch](#orch-watch))
 - **The orchestrator gets up again by itself.** A small script looks at it every minute. If it hangs or quits,
-  the script starts it again and tells it which reports and checks it missed.
-  ([Set up the orchestrator](#set-up-the-orchestrator))
+  the script gets it going again, and sends the routines it missed. ([orch-watch](#orch-watch))
 - **Work is checked before you see it.** A second agent compares it with what you asked for, in your own words, and
   sends back what falls short. ([Dispatch](orchestrator/CLAUDE.template.md#dispatch))
 - **Small jobs get a small model.** When your quota runs low, fewer agents run. Two agents never work in the same copy
@@ -33,7 +32,7 @@ your other agents, and only the decisions that are yours reach you, on Slack.
   ([What you decide](orchestrator/CLAUDE.template.md#what-you-decide))
 - **Every night it starts fresh.** A long conversation makes an agent slow and forgetful. So it writes down where the
   work stands and starts a new one. In the morning it suggests chores that a script or an agent could take over.
-  ([Set up the orchestrator](#set-up-the-orchestrator))
+  ([The nightly refresh](#the-nightly-refresh))
 
 ![orchplay demo, 20 seconds: the orchestrator hands a task to an omp agent in Herdr, checks the finished work, and asks on Slack only when a decision is yours](docs/orchplay-demo.gif)
 
@@ -79,7 +78,7 @@ rest.
 | [`orch/`](orch/) | A skill and CLI for the orchestrator: every Herdr agent's state, dispatch (workspace, tab, agent, task), follow-ups, collect results, retire with a handoff. | Herdr, python3 |
 | [`handoff/`](handoff/) | A skill: the agent writes down where the work stands, in `handoffs/` in the project. `orch retire` runs it. | git |
 | [`load-handover/`](load-handover/) | A skill: a new agent reads the newest handoff and checks it against git. `orch dispatch --load-handover` runs it. | git |
-| [`orchestrator/`](orchestrator/) | A template of the orchestrator's operating guide (its `CLAUDE.md`), `orch-tick`, which cron uses to send it daily routines, and `orch-refresh`, which gives it a fresh context every night. | cron, Herdr |
+| [`orchestrator/`](orchestrator/) | A template of the orchestrator's operating guide (its `CLAUDE.md`), and three scripts for cron: `orch-tick` sends it the daily routines, `orch-watch` tells it when an agent stops and keeps it going, `orch-refresh` gives it a fresh context every night. | cron, Herdr |
 
 ## Numbered conversations
 
@@ -275,10 +274,10 @@ The default paths follow `XDG_CONFIG_HOME` and `XDG_STATE_HOME` when those are s
 
 ### What the orchestrator may do
 
-Its `.claude/settings.json` lets it run `slack-dm` and `orch`, read your projects under `~/code`, and write its own
-files: `todo.md`, `reflect/`, `handoffs/` and its guide, `CLAUDE.md`. When something else would stop at a permission
-question, the settings refuse it and the orchestrator goes on: with nobody there to say yes, one question would hold up
-everything. To let it do more, add a rule to `permissions.allow`.
+Its `.claude/settings.json` lets it run `slack-dm` and `orch`, read the screens of its agents and your projects under
+`~/code`, and write its own files: `todo.md`, `reflect/`, `handoffs/` and its guide, `CLAUDE.md`. When something else
+would stop at a permission question, the settings refuse it and the orchestrator goes on: with nobody there to say yes,
+one question would hold up everything. To let it do more, add a rule to `permissions.allow`.
 
 The agents it starts have the permissions of your own Claude Code. In auto mode, which Claude Code 2.1.283 and newer
 start in, they work without asking. In Manual mode an agent stops at its first edit and waits for you; to change that,
@@ -330,11 +329,12 @@ On A the orchestrator gives the work to an agent. On B it notes it in `reflect/d
 again.
 
 Nothing is cleared unless the handoff was written. A permission question that one of these steps runs into waits 5
-minutes, then `orch-refresh` refuses it (Esc). When the orchestrator is still busy at 08:00, or a step fails,
-`orch-refresh` stops, says why in `tick.log` and shows a desktop notification; the next morning report says it too.
+minutes, then `orch-refresh` refuses it (Esc). `orch-watch` says nothing during these steps, so no news is cleared
+away with the rest. When the orchestrator is still busy at 08:00, or a step fails, `orch-refresh` stops, says why in
+`tick.log` and shows a desktop notification; the next morning report says it too.
 
-If you set up the orchestrator before this was added: do step 2 again and put your own changes back into both files,
-then add the `orch-refresh` line of `orchestrator/crontab.example` with `crontab -e`.
+If you set up the orchestrator before `orch-watch` and `orch-refresh` were added: do step 2 again and put your own
+changes back into both files, then add their two lines of `orchestrator/crontab.example` with `crontab -e`.
 
 ### orch settings
 
