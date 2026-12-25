@@ -185,10 +185,11 @@ Keep `todo.md` in this directory, one line for each thing, with its time:
 - Check results yourself: an agent saying "done" is not proof. Look at the diff (`orch git`); what you may not run
   yourself, such as tests, the reviewer below runs. Report only what was checked.
 - **Quality gate.** The user gives standards, not reviews, and sees only work that passed.
-  - A small change you check yourself. For anything bigger, dispatch a reviewer that did not do the work (for example
-    `--name x-review`) when the author has stopped.
-  - Give the reviewer the user's own words and where the work is, not the author's summary. It tries the result, changes
-    nothing, and ends with one line: `PASS`, or `BACK:` and what is wrong.
+  - You check yourself only a fix of a few lines that a test already covers. Everything else gets a reviewer that did
+    not do the work (for example `--name x-review`), when the author has stopped: new behavior, new files, and always
+    passwords, money and user data.
+  - Give the reviewer the user's own words and where the work is, not the author's summary. It runs the tests, tries
+    the result, changes nothing, and ends with one line: `PASS`, or `BACK:` and what is wrong.
   - On `BACK`, send the findings to the author (`orch prompt`). Then the reviewer looks again.
 - An agent that needs your decision starts its reply with `[NEEDS ORCHESTRATOR]`. Watch for that marker and for
   blocked agents; an unanswered question can stall a merge for hours.
