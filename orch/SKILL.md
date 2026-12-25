@@ -76,6 +76,8 @@ Rule: **one new agent per new piece of work.** When an agent is done:
   until `state_change_seq` changes, so send follow-ups with `orch prompt`, not a bare `herdr agent prompt`.
 - A follow-up to an agent that is working goes into its current turn, and its state does not change for it. So
   `orch prompt` sends it without waiting and prints "delivered while it was working".
+- `orch prompt` types nothing into a Claude Code whose input box holds text that was not sent (the user's half-typed
+  words would go in with yours): it says so and ends with status 1.
 - If Claude leaves the task in its input box, `orch dispatch/prompt` presses Enter again. It never types the task twice.
   At 60 seconds without proof that Claude took it, the command exits 3. Check `herdr agent read <name>`.
 - `collect` reads the last 400 rows and keeps only what is between the last prompt and the input box. On a short

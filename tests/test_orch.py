@@ -24,6 +24,8 @@ FAKE_CMD = textwrap.dedent("""\
     responses = json.load(open(os.path.join(fake, "responses.json")))
     inner = args[2:] if args[:1] == ["--machine"] else args
     key = name if name != "herdr" else " ".join(inner[:2])
+    if key == "agent read" and "--format" in inner:  # the look into the input box before a prompt is typed
+        key = "agent read ansi"
     if key == "agent send-keys" and inner[3:] == ["enter"]:
         open(os.path.join(fake, "enter-sent"), "w").close()
     r = responses.get(key, {"result": {}})
@@ -175,7 +177,7 @@ def test_follow_up_prompt_waits_until_the_agent_state_changes(env):
                           agent_state("working", 9)]}
     r = run(env, resp, "prompt", "fixer", "second task")
     assert r.returncode == 0, r.stderr
-    args = [c["args"] for c in calls(env)]
+    args = [c["args"] for c in calls(env) if c["args"][:2] != ["agent", "read"]]  # not the look into the input box
     assert args[1] == ["agent", "prompt", "fixer", "second task"]
     assert args[0][:2] == ["agent", "get"]  # state read before sending
     assert len([a for a in args if a[:2] == ["agent", "get"]]) == 4  # polled until seq moved
@@ -314,6 +316,14 @@ def test_prompt_clear_left_in_the_input_box_gets_enter_and_exits_3_if_it_stays(e
     assert "agent send-keys" in herdr_verbs(env) and sent_prompts(env) == ["/clear"]
 
 
+@pytest.mark.parametrize("box", ["❯ delete the folder, but only after", "! rm -rf build"])
+def test_prompt_types_nothing_behind_text_that_was_not_sent(env, box):
+    resp = {"agent get": agent_state("idle", 7), "agent read ansi": f"● ok\n────────────\n{box}\n────────────\n"}
+    r = run(env, resp, "prompt", "fixer", "second task")
+    assert r.returncode == 1 and "was not sent" in r.stderr and box[2:] in r.stderr
+    assert sent_prompts(env) == [] and "agent send-keys" not in herdr_verbs(env)
+
+
 CLAUDE_SCREEN = textwrap.dedent("""\
     ● the previous turn's answer
     ❯ this turn's task
@@ -405,6 +415,8 @@ def test_retire_runs_handoff_verifies_file_then_closes_pane(env):
     assert prompt["args"][2:4] == ["fixer", "/handoff"]
     assert calls(env)[-1]["args"] == ["pane", "close", "w9:p1"]
     assert str(f) in r.stdout
+    row = json.loads((env["home"] / ".local/state/orchestrator/dispatch.jsonl").read_text().splitlines()[-1])
+    assert (row["name"], row["retired"]) == ("fixer", True)  # orch-watch does not miss a retired agent
 
 
 def test_retire_omp_runs_the_handoff_skill_not_its_builtin(env):
@@ -1247,7 +1259,8 @@ def test_git_runs_only_commands_that_read(env):
     assert (r.returncode, r.stdout) == (0, "4f2a1c0 Fix the login test\n"), r.stderr
     project = str(env["home"] / "code/proj")
     assert [c["args"] for c in calls(env, "git")] == [["--no-pager", "-C", project, "log", "--oneline", "-5"]]
-    for refused in (["push"], ["commit", "-m", "log"], ["-c", "alias.log=!true", "log"], []):
+    for refused in (["push"], ["commit", "-m", "log"], ["-c", "alias.log=!true", "log"], [], ["diff", "--output=f"],
+                    ["log", "--output", "f"]):
         r = run(env, {}, "git", project, *refused)
         assert r.returncode != 0 and "log, status, diff, show" in r.stderr, refused
     assert len(calls(env, "git")) == 1

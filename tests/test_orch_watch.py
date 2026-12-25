@@ -21,7 +21,7 @@ SLACK_DM = ROOT / "slack-dm/slack-dm"
 
 HERDR = textwrap.dedent("""\
     #!/usr/bin/env python3
-    import json, os, sys
+    import json, os, sys, time
     path = os.environ["HERD"]
     herd = json.load(open(path))
     args = sys.argv[1:]
@@ -48,7 +48,7 @@ HERDR = textwrap.dedent("""\
         fail("agent_not_found")
 
     def public(a):
-        return {k: v for k, v in a.items() if k not in ("screen", "ansi", "box")}
+        return {k: v for k, v in a.items() if k not in ("screen", "ansi", "box", "held", "old", "old_until")}
 
     def move(a, status):
         a["state_change_seq"] += 1
@@ -63,12 +63,17 @@ HERDR = textwrap.dedent("""\
         done({"agent": public(find(args[2]))})
     if verb == ["agent", "read"]:
         a = find(args[2])
+        if a.get("old_until", 0) > time.time():  # not redrawn yet
+            done(out=a["old"])
         done(out=a.get("ansi") if "--format" in args and "ansi" in a else a["screen"])
     if verb == ["agent", "prompt"]:
         a = find(args[2])
         if a["agent_status"] == "blocked":
             fail("agent_blocked")
         herd["prompts"].append(args[3])
+        herd.setdefault("typed_into", []).append(a["screen"])
+        if "held" in a and not herd.get("stays_stashed"):  # Claude Code puts a stashed prompt back
+            a["screen"] = a.pop("held")
         if herd.get("fails_at_once"):  # the turn ends before herdr sees it: no new state_change_seq
             a["screen"] = a["screen"].replace("───", "❯ " + args[3] + "\\n\\n∷ API Error: 403\\n\\n───", 1)
             done()
@@ -76,6 +81,13 @@ HERDR = textwrap.dedent("""\
         done()
     if verb == ["agent", "send-keys"]:
         a = find(args[2])
+        if args[3] == "ctrl+s":  # Claude Code's stash: takes the box's text away, or brings it back
+            if herd.get("slow_redraw"):  # like the real one: the screen changes a moment after the key
+                a["old"], a["old_until"] = a["screen"], time.time() + 1
+            if "held" in a:
+                a["screen"] = a.pop("held")
+            else:
+                a["held"], a["screen"] = a["screen"], herd["fresh_screen"] + "  auto mode on     draft stashed\\n"
         if args[3] == "esc":
             move(a, "idle")
             a["screen"] = herd["fresh_screen"]  # the box is gone, the input box is drawn again
@@ -167,6 +179,10 @@ class Herd:
     def dispatch(self, name, machine=None, agent_args=()):
         with open(self.state / "dispatch.jsonl", "a") as f:
             f.write(json.dumps({"name": name, "machine": machine, "agent_args": list(agent_args)}) + "\n")
+
+    def retired(self, name, machine=None):  # the row orch retire writes
+        with open(self.state / "dispatch.jsonl", "a") as f:
+            f.write(json.dumps({"name": name, "machine": machine, "retired": True}) + "\n")
 
     def watch(self, times=1, **env):
         for _ in range(times):
@@ -293,12 +309,12 @@ def test_a_question_is_told_although_a_background_command_still_runs(herd):
 
 def test_only_dispatched_agents_that_are_still_there_are_told(herd):
     installed(herd, "x-fix")
-    herd.set(herd.orchestrator(), agent("by-hand", "done", seq=3, turn=3))  # x-fix is retired, this one never sent
+    herd.retired("x-fix")
+    herd.set(herd.orchestrator(), agent("by-hand", "done", seq=3, turn=3))  # never dispatched
     herd.watch(3)
     assert herd.told() == []
 
 
-@pytest.mark.xfail(strict=True, reason="bug: an agent that dies in the middle of its work is never told")
 def test_an_agent_that_is_gone_while_it_worked_is_told(herd):
     # Its Claude Code was killed (no memory left) or its pane was closed. orch retire never closes a working agent.
     installed(herd, "x-fix")
@@ -499,7 +515,6 @@ def test_a_routine_orch_tick_could_not_deliver_is_sent_late_once(herd):
     assert message.count("[Routine, sent late] midday was due ") == 1 and '"Routines"' in message
 
 
-@pytest.mark.xfail(strict=True, reason="bug: orch-tick types behind text the user has not sent, and sends both")
 def test_a_routine_does_not_send_what_the_user_was_still_typing(herd):
     # Real run: the box held "delete the handoffs folder in ~/code/app, but only after", and the folder was deleted.
     herd.set(herd.orchestrator(text=screen(box="delete the folder, but only after")))
@@ -606,3 +621,94 @@ def test_unread_prints_one_line_and_changes_nothing(tmp_path, herd, slack):
     # no poller lease: another name may poll right after, and it gets both
     assert [json.loads(l)["text"] for l in dm("poll", who="Other").splitlines()] == ["one", "two"]
     assert dm("unread") == ""
+
+
+# Text the user left in the input box
+
+DRAFT = "delete the folder, but only after"
+
+
+def missed(herd):
+    (herd.state / "missed.tsv").write_text("midday\t2026-12-25 Fri 14:00\n")
+
+
+def keys(herd):
+    return [c[3] for c in herd.calls("agent", "send-keys")]
+
+
+def box_of(herd):
+    return herd.read()["agents"][0]["screen"].split(RULE)[1].strip()
+
+
+def test_text_left_for_half_an_hour_is_stashed_for_the_message_and_comes_back(herd):
+    missed(herd)
+    herd.set(herd.orchestrator(text=screen(box=DRAFT)))
+    herd.watch(2)
+    assert herd.told() == [] and keys(herd) == []  # the user may still be writing
+    herd.watch(ORCH_WATCH_WAIT="0")
+    [message] = herd.told()
+    assert "midday" in message and DRAFT not in message
+    assert keys(herd) == ["ctrl+s"] and DRAFT not in herd.read()["typed_into"][0]
+    assert box_of(herd) == f"❯\u00a0{DRAFT}" and DRAFT in herd.log()
+
+
+def test_the_message_waits_for_the_screen_to_show_the_stash(herd):
+    # Real run: read at once after ctrl+s, the box still showed the text, and the message waited another minute.
+    missed(herd)
+    herd.set(herd.orchestrator(text=screen(box=DRAFT)), slow_redraw=True)
+    herd.watch()
+    herd.watch(ORCH_WATCH_WAIT="0")
+    assert len(herd.told()) == 1 and box_of(herd) == f"❯\u00a0{DRAFT}"
+
+
+def test_text_that_still_changes_or_an_orchestrator_at_work_is_left_alone(herd):
+    missed(herd)
+    herd.set(herd.orchestrator(text=screen(box=DRAFT)))
+    herd.watch()
+    herd.set(herd.orchestrator(text=screen(box=DRAFT + " the tests pass")))
+    herd.watch(ORCH_WATCH_WAIT="0")
+    herd.set(herd.orchestrator("working", text=screen(box=DRAFT + " the tests pass")), busy=True)
+    herd.watch(2, ORCH_WATCH_WAIT="0")
+    assert herd.told() == [] and keys(herd) == []
+
+
+def test_a_stashed_shell_command_is_brought_back_by_the_watch(herd):
+    # Real Claude Code: a stashed `!` command does not come back by itself when a message is submitted.
+    missed(herd)
+    herd.set(herd.orchestrator(text=screen().replace("❯\u00a0\n", "!\u00a0rm -rf build\n")), stays_stashed=True)
+    herd.watch()
+    herd.watch(ORCH_WATCH_WAIT="0")
+    assert len(herd.told()) == 1 and keys(herd) == ["ctrl+s", "ctrl+s"]
+    assert box_of(herd) == "!\u00a0rm -rf build"
+
+
+def test_text_is_not_stashed_over_one_the_user_has_stashed(herd):
+    missed(herd)
+    herd.set(herd.orchestrator(text=screen(box=DRAFT) + "  draft stashed\n"))
+    herd.watch()
+    herd.watch(3, ORCH_WATCH_WAIT="0")
+    assert herd.told() == [] and keys(herd) == []
+    assert herd.log().count("another is stashed") == 1
+
+
+# as `agent read --format ansi` gave the suggestion of Claude Code 2.1.352 (dim, and in another run a grey)
+@pytest.mark.parametrize("suggestion", [
+    "\x1b[0m\x1b[7mw\x1b[0m\x1b[2mrite the pytest test file for add\x1b[0m",
+    "\x1b[0m\x1b[7mw\x1b[0m\x1b[38;2;95;95;95mrite the pytest test file for add\x1b[0m",
+])
+def test_a_routine_goes_in_over_the_suggestion_claude_code_shows(herd, suggestion):
+    plain = screen(box="write the pytest test file for add")
+    herd.set(herd.orchestrator(text=plain, ansi=ansi(screen(), suggestion)))
+    r = subprocess.run(["bash", str(TICK), "midday"], capture_output=True, text=True, env=herd.env, timeout=90)
+    assert r.returncode == 0, r.stderr + r.stdout
+    [message] = herd.told()
+    assert message.startswith("[Routine] midday")
+
+
+def test_the_box_of_a_dialog_under_a_thick_rule_is_told_without_the_talk_above(herd):
+    dialog = f"● I will quit now.\n\n{'▔' * 60}\n  Background work is running\n\n  1. Exit\n  2. Stay\n"
+    herd.set(herd.orchestrator("blocked", seq=2, text=dialog))
+    herd.watch()
+    herd.watch(ORCH_WATCH_WAIT="0")
+    [message] = herd.told()
+    assert "Background work is running" in message and "I will quit now" not in message

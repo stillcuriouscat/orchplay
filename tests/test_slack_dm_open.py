@@ -33,6 +33,7 @@ class Chat:
         assert r.returncode == 0, r.stderr
         if read:
             assert run(self.slack, "ack", message["ts"]).returncode == 0
+        return [m for m in map(json.loads, r.stdout.splitlines()) if "ts" in m]
 
     def open(self):
         """(ids of the open questions, texts of the messages with no reply)"""
@@ -261,3 +262,25 @@ def test_open_and_close_through_the_wrapper(wrapper, host):
     assert call("open", host=host).stdout == "Nothing open.\n"
     assert call("close", host=host).returncode == 2
     assert call("open", "--channel", "C123", host=host).returncode == 2  # options go before the command
+
+
+def test_an_answer_comes_with_the_message_that_asked(chat):
+    # Real run: after /clear the orchestrator asked the user what "18.1 A" meant.
+    chat.bot(TWO)
+    chat.bot(ONE)
+    [first] = chat.human("2.1 A")
+    assert first["asked"] == ["#2 The CI cache is broken.\n2.1 Fix it now or open an issue? A) fix  B) issue"]
+    [second] = chat.human("A", thread_of=2)  # in the thread, with no number
+    assert second["asked"] == first["asked"]
+    [both] = chat.human("1.1 A 1.2 B")
+    assert len(both["asked"]) == 1 and both["asked"][0].startswith("#1 The migration script is ready.\n1.1 ")
+    [chatter] = chat.human("thanks")
+    assert "asked" not in chatter
+
+
+def test_post_warns_about_options_that_have_no_question_number(slack):
+    r = post(slack, "Want me to commit it?\nA) yes  B) no")
+    assert r.returncode == 0 and "no question number" in r.stderr
+    for numbered in ("{N}.1 Commit it? A) yes  B) no", "I read plan A) and the notes."):
+        r = post(slack, numbered)
+        assert r.returncode == 0 and "warning" not in r.stderr, r.stderr

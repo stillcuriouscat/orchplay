@@ -266,13 +266,19 @@ def reply_to(m):
     if m.get("thread_ts", m["ts"]) == m["ts"]:
         return {}
     root = m.get("root") or {}
-    text = re.sub(r"^<@\w+>\s*", "", root.get("text", ""))  # the mention that makes the phone ring
-    number = re.match(r"#(\d+)\s*", text)
-    text = re.sub(r"^\[[^\]\n]* · [^\]\n]*\]\s*", "", text[number.end():] if number else text)  # "[name · dir]"
+    number, text = without_header(root.get("text", ""))
     text = re.sub(r"<(?:https?|mailto):[^>]*>", "[link]", text)  # a Slack <url|label>: the URL tells little
     files = [f.get("name") or f.get("title") or "?" for f in root.get("files", [])]
     head = " ".join(text.split())[:40] or (f"[file {', '.join(files)}]" if files else "")
-    return {"reply_to": {"ts": m["thread_ts"], "number": f"#{number.group(1)}" if number else None, "head": head}}
+    return {"reply_to": {"ts": m["thread_ts"], "number": number, "head": head}}
+
+
+def without_header(text):
+    """("#<n>" or None, the rest) of a message as this script posts it: "<@ID> #<n> [name · dir] rest"."""
+    text = re.sub(r"^<@\w+>\s*", "", text)  # the mention that makes the phone ring
+    number = re.match(r"#(\d+)\s*", text)
+    text = re.sub(r"^\[[^\]\n]* · [^\]\n]*\]\s*", "", text[number.end():] if number else text)  # "[name · dir]"
+    return f"#{number.group(1)}" if number else None, text
 
 
 # --- open and close: what still waits, worked out from dm.log ------------------------------------------------------
@@ -316,22 +322,36 @@ def questions_in(text):
     return found
 
 
-def waiting(ch, s):
-    """({id: (when asked, first line)}, [(ts, text)], ids): the questions with no answer, oldest first; the human's
-    messages with no reply: all but those a later post was written after reading; every question ever asked."""
+def entries(ch):
+    """This channel's lines of dm.log."""
     try:
         with open(LOG) as f:
             lines = f.readlines()
     except FileNotFoundError:
-        lines = []
-    asked, unanswered, ever = {}, [], []
+        return
     for line in lines:
         try:
             e = json.loads(line)
         except ValueError:
             continue  # a line still being written
-        if e["channel"] != ch:
-            continue
+        if e["channel"] == ch:
+            yield e
+
+
+def what_was_asked(ch, m):
+    """{"asked": ...} for a message that answers numbered questions: our messages that ask them, as posted. An agent
+    with a fresh context does not know what "18.1 A" is about. {} for any other message."""
+    sent = {q: e["text"] for e in entries(ch) if e["kind"] == "sent" for q in questions_in(e["text"])}
+    texts = dict.fromkeys(sent[q] for q in answered(m.get("text", ""), reply_to(m).get("reply_to", {}), sent))
+    asked = [" ".join(without_header(t))[:1500] for t in texts]
+    return {"asked": asked} if asked else {}
+
+
+def waiting(ch, s):
+    """({id: (when asked, first line)}, [(ts, text)], ids): the questions with no answer, oldest first; the human's
+    messages with no reply: all but those a later post was written after reading; every question ever asked."""
+    asked, unanswered, ever = {}, [], []
+    for e in entries(ch):
         if e["kind"] == "sent":
             # A message not read when this post went out is not answered by it (a line without "read": all are).
             unanswered = [u for u in unanswered if float(u[0]) > float(e.get("read", "inf"))]
@@ -469,6 +489,9 @@ def command(name, who, cmd):
             more["at"] = time.time()
         log("sent", ch, text, r["ts"] if cmd == "post" else None, **more)
         print(f"#{n} {r['ts']}")
+        if all(re.search(rf"(?<![A-Za-z0-9]){x}[)）]", text) for x in "AB") and not questions_in(text):
+            print(f"warning: #{n} offers A) B) but has no question number, so the user cannot answer by number and "
+                  "`open` will not list it. Write each question as {N}.1, {N}.2, ...", file=sys.stderr)
     elif cmd in ("peek", "ack"):
         now = time.time()
         if s.get("poller", who) != who and now - s.get("polled_at", 0) < LEASE:
@@ -487,8 +510,8 @@ def command(name, who, cmd):
                 if from_user(m):
                     if float(m["ts"]) > float(seen):
                         log("received", ch, m.get("text", ""), m["ts"], **reply_to(m))
-                    print(json.dumps({"ts": m["ts"], "text": m.get("text", ""), **reply_to(m)}, ensure_ascii=False),
-                          flush=True)
+                    print(json.dumps({"ts": m["ts"], "text": m.get("text", ""), **reply_to(m), **what_was_asked(ch, m)},
+                                     ensure_ascii=False), flush=True)
             s["seen_ts"] = max(seen, cursor, key=float)
             if cursor != oldest:
                 print(json.dumps({"cursor": cursor}))

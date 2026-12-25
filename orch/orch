@@ -218,8 +218,8 @@ def accept_trust(name, pane, kind, project):
     herdr("agent", "send-keys", name, "down", "enter")
 
 
-# A renamed session has its name drawn into the rule above the input box.
-CLAUDE_RULE = re.compile(r"^\s*[─━-]{8,}(?: [^─━]+ [─━]+)?\s*$")
+# A renamed session has its name drawn into the rule above the input box. A dialog such as "exit?" has a ▔ rule.
+CLAUDE_RULE = re.compile(r"^\s*[─━▔-]{8,}(?: [^─━]+ [─━]+)?\s*$")
 CLAUDE_REPLY = re.compile(r"^\s*[●⏺] ", re.M)  # how each reply and tool call on Claude Code's screen begins
 
 
@@ -227,16 +227,48 @@ class NotTaken(Exception):
     """Claude's task was typed, but was not seen taken before the deadline."""
 
 
-def claude_input_box(screen):
-    """Text between Claude's last two rules; None means no input box is visible."""
+def claude_input_rows(screen):
+    """The rows between Claude's last two rules; None means no input box is visible. It starts with ❯, or with ! when
+    a shell command is being typed."""
     rows = screen.splitlines()
     rules = [i for i, row in enumerate(rows) if CLAUDE_RULE.match(row)]
     if len(rules) < 2:
         return None
     box = rows[rules[-2] + 1:rules[-1]]
-    if not box or not box[0].lstrip().startswith("❯"):
-        return None
-    return re.sub(r"\s+", "", "".join(box))[1:]  # without the ❯ it starts with
+    return box if box and box[0].lstrip().startswith(("❯", "!")) else None
+
+
+def claude_input_box(screen):
+    """The input box's text without blanks and without the ❯; None means no input box is visible."""
+    box = claude_input_rows(screen)
+    return None if box is None else re.sub(r"^❯", "", re.sub(r"\s+", "", "".join(box)))
+
+
+ANSI = re.compile(r"(\x1b\[[0-?]*[ -/]*[@-~])")
+# How Claude Code draws what is not typed text in its input box: dim, the cursor, or a grey (its suggestion of what to
+# say next, which reads like typed text in a screen without colours).
+GHOST = re.compile(r"2|7|90|38;2;(\d+);\1;\1|38;5;(?:8|2(?:3[2-9]|4\d|5[0-5]))")
+
+
+def typed_in_box(name):
+    """What stands in Claude Code's input box and was not sent: text the user typed, or a message whose Enter got lost.
+    Not the suggestion. "" for an empty box, None when no box is drawn."""
+    rows = []
+    screen = herdr("agent", "read", name, "--source", "visible", "--lines", "200", "--format", "ansi")
+    for row in screen.replace("\r", "").split("\n"):
+        plain = ANSI.sub("", row)
+        if not CLAUDE_RULE.match(plain):
+            plain, hidden = "", False
+            for part in ANSI.split(row):
+                if ANSI.match(part):
+                    if part.endswith("m"):
+                        params = part[2:-1]
+                        hidden = bool(GHOST.fullmatch(params)) or (hidden and params not in ("", "0"))
+                else:
+                    plain += "".join(c for c in part if not hidden or c == "❯")
+        rows.append(plain)
+    box = claude_input_rows(without_side_panel("\n".join(rows)))
+    return None if box is None else re.sub(r"^❯", "", "\n".join(r.strip() for r in box)).strip()
 
 
 def claude_input_holds(box, prompt):
@@ -309,8 +341,14 @@ def send_task(name, prompt, timeout_s=60, before=None, confirm=False, info=None)
 
 def cmd_prompt(a):
     info = agent_info(a.name)
+    claude = info.get("agent") == "claude"
+    # What the user has typed and not sent would go in with the text, and be done too.
+    unsent = claude and typed_in_box(a.name)
+    if unsent:
+        sys.exit(f"{a.name}: its input box holds text that was not sent, so nothing was typed: "
+                 f"«{' '.join(unsent.split())[:80]}». Send or clear it there first.")
     try:
-        outcome = send_task(a.name, a.text, confirm=info.get("agent") == "claude", info=info)
+        outcome = send_task(a.name, a.text, confirm=claude, info=info)
     except NotTaken as e:
         print(e, file=sys.stderr)
         raise SystemExit(3)
@@ -343,6 +381,13 @@ def normalize_remote_path(path):
     """Spell an absolute path on another machine the way herdr reports it: no trailing, doubled or '.' parts.
     '..' stays: whether it undoes a symlink is known only on that machine."""
     return "/" + "/".join(part for part in path.split("/") if part not in ("", "."))
+
+
+def log_dispatch(**row):
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    row = {"time": datetime.datetime.now().isoformat(timespec="seconds"), "machine": MACHINE, **row}
+    with open(STATE_DIR / "dispatch.jsonl", "a") as f:
+        f.write(json.dumps(row, ensure_ascii=False) + "\n")
 
 
 def cmd_dispatch(a):
@@ -409,14 +454,8 @@ def cmd_dispatch(a):
         unconfirmed = e
     else:
         unconfirmed = None
-    STATE_DIR.mkdir(parents=True, exist_ok=True)
-    with open(STATE_DIR / "dispatch.jsonl", "a") as f:
-        f.write(json.dumps({
-            "time": datetime.datetime.now().isoformat(timespec="seconds"),
-            "machine": MACHINE, "name": a.name, "kind": a.kind, "agent_args": agent_args, "pane": pane,
-            "project": project,
-            "task": prompt.splitlines()[0][:200],
-        }, ensure_ascii=False) + "\n")
+    log_dispatch(name=a.name, kind=a.kind, agent_args=agent_args, pane=pane, project=project,
+                 task=prompt.splitlines()[0][:200])
     if unconfirmed:
         print(unconfirmed, file=sys.stderr)
         raise SystemExit(3)
@@ -634,6 +673,7 @@ def cmd_retire(a):
     if not handover:
         sys.exit(f"no new handoff file under {info['cwd']}/handoffs; {a.name} stays open")
     herdr("pane", "close", info["pane_id"])
+    log_dispatch(name=a.name, retired=True)  # orch-watch: it is not missing, it is done
     print(f"{a.name} retired; handoff: {handover}")
 
 
@@ -643,6 +683,8 @@ GIT_READS = ("log", "status", "diff", "show")
 def cmd_git(a):
     if not a.args or a.args[0] not in GIT_READS:
         sys.exit(f"orch git runs only {', '.join(GIT_READS)}, right after the directory")
+    if any(x == "--output" or x.startswith("--output=") for x in a.args):
+        sys.exit(f"orch git runs only {', '.join(GIT_READS)} and writes nothing: leave out --output")
     sys.exit(subprocess.run(["git", "--no-pager", "-C", str(Path(a.dir).expanduser()), *a.args]).returncode)
 
 

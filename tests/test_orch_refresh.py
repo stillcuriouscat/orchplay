@@ -142,7 +142,7 @@ def refresh(tmp_path):
     return run
 
 
-FULL = ["[Routine] reflect", "/handoff", "/clear", "/load-handover"]
+FULL = ["[Routine] reflect", "/handoff", "/clear", "/load-handover", "[Routine] resume"]
 
 
 def test_reflect_handoff_clear_load_in_that_order(refresh):
@@ -178,12 +178,18 @@ def test_an_orchestrator_that_stays_busy_keeps_its_context(refresh):
     assert "STOPPED" in r.log and "still busy" in r.log
 
 
-@pytest.mark.xfail(strict=True, reason="bug: orch-refresh types behind text the user has not sent, and sends both")
 def test_text_the_user_was_still_typing_is_not_sent(refresh):
     # Real run: "delete the handoffs folder in ~/code/app, but only after" went in with the reflect routine, and the
     # orchestrator deleted the folder.
     r = refresh(draft="delete the folder, but only after")
     assert r.sent == []
+    assert "STOPPED" in r.log and "was not sent" in r.log and "delete the folder, but only after" in r.log
+
+
+def test_after_the_load_it_is_told_to_answer_the_user_again(refresh):
+    # Real run: /load-handover ends with "stop and wait", and the user's next answer on Slack got no reply.
+    [*_, resume] = [text for _, text in refresh().messages]
+    assert "when the user writes, at any hour" in resume and "answer on Slack" in resume
 
 
 def test_without_a_new_handoff_nothing_is_cleared(refresh):
@@ -204,7 +210,7 @@ def test_a_missing_reflection_does_not_stop_the_refresh(refresh):
 def test_talk_after_the_handoff_gets_into_a_new_handoff_before_the_clear(refresh):
     r = refresh(user_talks=True)
     assert r.returncode == 0, r.stderr + r.log
-    assert r.sent == ["[Routine] reflect", "/handoff", "/handoff", "/clear", "/load-handover"]
+    assert r.sent == ["[Routine] reflect", "/handoff", "/handoff", "/clear", "/load-handover", "[Routine] resume"]
 
 
 def test_a_desktop_that_does_not_answer_holds_nothing_up(refresh):
@@ -225,12 +231,12 @@ def test_a_permission_question_nobody_answers_is_refused_and_the_refresh_goes_on
     # Real run: at night the reflection wrote a shell command of its own, and the question waited for the morning.
     r = refresh(box="reflect")
     assert r.returncode == 0, r.stderr + r.log
-    assert r.sent == ["[Routine] reflect", "esc", "/handoff", "/clear", "/load-handover"]
+    assert r.sent == ["[Routine] reflect", "esc", "/handoff", "/clear", "/load-handover", "[Routine] resume"]
     assert "Esc" in r.log
 
 
 def test_a_refused_question_during_load_handover_is_reported(refresh):
     r = refresh(box="/load-handover")
     assert r.returncode == 1
-    assert r.sent == FULL + ["esc"]
+    assert r.sent == FULL[:4] + ["esc", "[Routine] resume"]
     assert "STOPPED" in r.log and r.notified

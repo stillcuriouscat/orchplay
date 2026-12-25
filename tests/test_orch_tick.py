@@ -15,7 +15,14 @@ RECORDER = textwrap.dedent("""\
     name = os.path.basename(sys.argv[0])
     with open(os.environ["CALLS"], "a") as f:
         f.write(json.dumps([name, *sys.argv[1:]]) + "\\n")
-    sys.exit(int(os.environ.get("HERDR_RC", "0")) if name == "herdr" else 0)
+    rc = int(os.environ.get("HERDR_RC", "0")) if name == "herdr" else 0
+    # What `orch prompt` looks at: an idle Claude Code with an empty input box, which takes the message.
+    if rc == 0 and sys.argv[1:3] == ["agent", "get"]:
+        seq = 1 + open(os.environ["CALLS"]).read().count('"prompt"')
+        print(json.dumps({"result": {"agent": {"agent": "claude", "agent_status": "idle", "state_change_seq": seq}}}))
+    if rc == 0 and sys.argv[1:3] == ["agent", "read"]:
+        print("\\u25cf ok\\n" + "\\u2500" * 12 + "\\n\\u276f \\n" + "\\u2500" * 12)
+    sys.exit(rc)
 """)
 
 
@@ -33,6 +40,7 @@ def tick(tmp_path):
         r = subprocess.run(["bash", str(TICK), *args], capture_output=True, text=True,
                            env={"HOME": str(home), "PATH": "/usr/bin:/bin", "CALLS": str(calls_file), **env})
         calls = [json.loads(l) for l in calls_file.read_text().splitlines()] if calls_file.exists() else []
+        calls = [c for c in calls if c[1:3] not in (["agent", "get"], ["agent", "read"])]  # only what it does
         log = home / ".local/state/orchestrator/tick.log"
         return r, calls, log.read_text() if log.exists() else ""
     return run

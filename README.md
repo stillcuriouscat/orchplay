@@ -45,6 +45,8 @@ keep working while you are away. You want them to ask you only when a decision i
 
 ## What you need
 
+- **[Claude Code](https://code.claude.com/docs/en/overview)**, installed and logged in: the orchestrator is one.
+- **A computer that stays on.** While it sleeps, no routine and no nightly refresh runs.
 - **[Herdr TUI](https://herdr.dev/tui/)**, a terminal app for coding agents. Your agents run inside it. The
   orchestrator controls them with its `herdr` command.
 - **A Slack workspace** where you can add an app. The questions come to your phone there.
@@ -202,7 +204,7 @@ echo 'SLACK_DM_USER=U012AB3CD' >> ~/.config/slack-dm/config   # your ID instead 
 S=~/.claude/skills/slack-dm/slack-dm
 printf 'Test message. {N}.1 Did it reach your phone? A) yes  B) no' | $S post   # prints "#1 <ts>"
 # answer "1.1.A" in the bot's DM (in Slack, under Apps: slack-dm), then:
-$S poll                                                                     # {"ts": "...", "text": "1.1.A"}
+$S poll                                                                     # {"ts": "...", "text": "1.1.A", "asked": ["#1 ..."]}
 ```
 
 `poll` prints nothing when there is no new reply. [docs/troubleshooting.md](docs/troubleshooting.md) explains the
@@ -277,7 +279,8 @@ The default paths follow `XDG_CONFIG_HOME` and `XDG_STATE_HOME` when those are s
 Its `.claude/settings.json` lets it run `slack-dm` and `orch`, read the screens of its agents and your projects under
 `~/code`, and write its own files: `todo.md`, `reflect/`, `handoffs/` and its guide, `CLAUDE.md`. When something else
 would stop at a permission question, the settings refuse it and the orchestrator goes on: with nobody there to say yes,
-one question would hold up everything. To let it do more, add a rule to `permissions.allow`.
+one question would hold up everything. To let it do more, add a rule to `permissions.allow`. In auto mode Claude Code
+itself decides about everything else, so there the orchestrator can also change and commit files in your projects.
 
 The agents it starts have the permissions of your own Claude Code. Claude Code 2.1.283 and newer start in auto mode, and
 the agents work without asking. If yours starts in Manual mode, an agent stops at its first edit, and only you can say
@@ -287,8 +290,8 @@ yes, at the computer. Then set `"permissions": {"defaultMode": "auto"}` in `~/.c
 
 cron runs `orch-watch` every minute, so that nothing waits for the next routine. What you see once it is installed:
 
-- When a dispatched agent ends a turn, stops at a box or starts its reply with `[NEEDS ORCHESTRATOR]`, the
-  orchestrator gets a `[Watch]` message within two minutes. A turn that leaves the agent's own background work
+- When a dispatched agent ends a turn, stops at a box, starts its reply with `[NEEDS ORCHESTRATOR]`, or is gone
+  while at work, the orchestrator gets a `[Watch]` message within two minutes. A turn that leaves the agent's own background work
   running is told when that work ends (a command that never ends, such as a server: after 30 minutes).
 - When the orchestrator stands at a box for 5 minutes, it gets Esc, and asks you on Slack instead.
 - When its Claude Code exits or its pane is closed, it is started again there with `claude --continue`.
@@ -296,7 +299,12 @@ cron runs `orch-watch` every minute, so that nothing waits for the next routine.
 - When your Slack messages stay unread for two minutes, the idle orchestrator is told to read them.
 - After an `API Error` it is told to go on, at most three times.
 
-It types nothing while the orchestrator's input box holds your text. To stop it, run `crontab -e` and delete the
+Nothing is typed behind text that you have not sent: `orch-watch`, `orch-tick` and `orch-refresh` leave the
+orchestrator's input box alone while your text is in it. Text that stays there unchanged for 30 minutes while something
+waits to be told is put aside with Claude Code's stash (`ctrl+s`), and it is back in the box right after. Your routine
+gets through, and you lose nothing. The nightly refresh does not do this: it stops and says why.
+
+To stop `orch-watch`, run `crontab -e` and delete the
 `orch-watch` line; do that before you quit the orchestrator on purpose, or it comes back. It logs what it did to
 `~/.local/state/orchestrator/watch.log`.
 
@@ -314,7 +322,7 @@ them. So every night at 02:00 `orch-refresh`:
    hand off or automate to `reflect/<date>.md` in its directory;
 3. runs `/handoff`, and checks that a new handoff file was written;
 4. runs `/clear` and then `/load-handover`, so it starts the next day with a small context that knows where the work
-   stands.
+   stands, and tells it to go back to work.
 
 In the morning report on Slack you get the suggestions as questions:
 

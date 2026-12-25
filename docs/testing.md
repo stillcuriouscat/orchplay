@@ -41,10 +41,8 @@ Expected result: everything passes, with one skipped test.
 
 - `skipped`: the Claude Code `grep` replay of the lost-replies case runs only when `SLACK_DM_TEST_CLAUDE_BIN`
   names a claude binary; with `make test`, that binary must also be mounted into the container.
-- `xfail`: known bugs, each with its reason in the `xfail` marker. Each one is `strict`: when the bug gets
-  fixed, the test passes, and the run reports that as a failure. Then remove the marker. Three are open at the moment.
 
-A clean run reads `348 passed, 1 skipped, 3 xfailed`.
+A clean run reads `364 passed, 1 skipped`.
 
 `test_a_post_slack_took_but_answered_too_late_keeps_its_number` waits out slack_dm.py's real 30-second limit on
 a Slack answer.
@@ -72,7 +70,8 @@ inherit.
 ### The fake herdr (`tests/test_orch.py`)
 
 `responses.json` maps a herdr verb (the first two arguments after an optional `--machine LABEL`, e.g.
-`"agent get"`) to its answer:
+`"agent get"`) to its answer. The coloured `agent read`, the look into the input box before a prompt is typed, has
+its own key, `"agent read ansi"`:
 
 - a dict or list value is printed as `{"result": ...}`, like herdr's JSON output;
 - a string is printed as it is (screen text for `agent read` / `pane read`); with `--lines N`, only the last N

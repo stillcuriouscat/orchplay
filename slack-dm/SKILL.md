@@ -51,11 +51,13 @@ $S --channel '#proj-api' --as Codex post
   message slack-dm posted, else null), "head": the first 40 characters of the parent ("[link]" for a link, "[file
   <name>]" when it is only a file)}`. **When a message has `reply_to`, it answers that message**; do not guess from
   the text alone. `get` shows it too.
+- A message that answers numbered questions has one more key, `asked`: the messages that asked them, as posted. Read it
+  before you act on an answer such as `20.1.A`.
 - `get <ts>` checks who wrote a message, e.g. before acting on a consent given in Slack: `from_user` is true only
   for a message the user wrote (the same test `poll` uses: their member ID and no `bot_id`). It changes no message
   number, read position or poller, so it works while another agent polls the channel.
 - Write the questions in a message as `{N}.1`, `{N}.2`: `post` replaces `{N}` with the number of this message, so
-  you never guess the next number.
+  you never guess the next number. `post` warns when a message offers `A)` `B)` without such a number.
 - Delivery is "in your hands, then marked read". Only `poll` and `watch --once` mark messages read: they mark them
   after printing them, and you get their whole output when they end. A reply that was printed but not marked read
   (the link dropped) comes again on the next poll; one that could not be printed (the reader was gone) stays unread.

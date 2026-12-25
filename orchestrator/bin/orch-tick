@@ -2,6 +2,7 @@
 # Send a scheduled routine prompt to the orchestrator agent in Herdr.
 # Usage: orch-tick <routine-name>   (called from crontab; see ../crontab.example)
 # ORCH_AGENT: the orchestrator's Herdr agent name or pane id (default: orchestrator).
+# It goes in with `orch prompt`, which types nothing behind text that the user has not sent.
 # Log: ${ORCH_STATE_DIR:-~/.local/state/orchestrator}/tick.log; a failed delivery also pops up a desktop notification
 # and ends with exit status 1. It is noted in missed.tsv there too, and orch-watch sends it late.
 set -u
@@ -10,6 +11,7 @@ AGENT="${ORCH_AGENT:-orchestrator}"
 LOG_DIR="${ORCH_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/orchestrator}"
 mkdir -p "$LOG_DIR"
 LOG="$LOG_DIR/tick.log"
+ORCH="$(dirname "$(readlink -f "$0")")/../../orch/orch"
 
 routine="${1:?routine name required}"
 msg="[Routine] ${routine} ($(date '+%F %a %H:%M')). Run it as the \"Routines\" section of your CLAUDE.md describes."
@@ -17,7 +19,9 @@ msg="[Routine] ${routine} ($(date '+%F %a %H:%M')). Run it as the \"Routines\" s
 rc=0
 {
   echo "$(date '+%F %T') tick=$routine agent=$AGENT"
-  if herdr agent prompt "$AGENT" "$msg" 2>&1; then
+  "$ORCH" prompt "$AGENT" "$msg" 2>&1
+  sent=$?
+  if [[ $sent == 0 || $sent == 3 ]]; then  # 3: typed, but not seen taken; a second copy would run it twice
     echo "$(date '+%F %T') delivered"
   else
     rc=1

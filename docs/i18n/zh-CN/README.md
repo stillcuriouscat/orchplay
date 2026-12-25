@@ -29,6 +29,8 @@
 
 ## 你需要什么
 
+- **[Claude Code](https://code.claude.com/docs/en/overview)**，装好并登录：总管自己就是一个 Claude Code。
+- **一台一直开着的电脑。** 电脑睡眠时，例行事项和夜间清理都不会跑。
 - **[Herdr TUI](https://herdr.dev/tui/)**，一个给编程 agent 用的终端程序。你的 agent 都在它里面运行，总管用它的 `herdr` 命令控制它们。
 - **一个你能添加 app 的 Slack 工作区。** 问题会从这里发到你的手机上。
 - Linux，带 bash、GNU coreutils 和 python3 3.8 或更新的版本。不用安装任何 Python 包。
@@ -172,7 +174,7 @@ echo 'SLACK_DM_USER=U012AB3CD' >> ~/.config/slack-dm/config   # your ID instead 
 S=~/.claude/skills/slack-dm/slack-dm
 printf 'Test message. {N}.1 Did it reach your phone? A) yes  B) no' | $S post   # prints "#1 <ts>"
 # answer "1.1.A" in the bot's DM (in Slack, under Apps: slack-dm), then:
-$S poll                                                                     # {"ts": "...", "text": "1.1.A"}
+$S poll                                                                     # {"ts": "...", "text": "1.1.A", "asked": ["#1 ..."]}
 ```
 
 没有新回复时，`poll` 什么都不输出。报错信息的意思见 [docs/troubleshooting.md](../../troubleshooting.md)。
@@ -232,7 +234,7 @@ orchplay 只装在你的机器上：每次调用时，外层脚本通过 ssh 把
 
 ### 总管可以做什么
 
-总管目录里的 `.claude/settings.json` 准许它：运行 `slack-dm` 和 `orch`；看 agent 的屏幕，读 `~/code` 下面你的项目；写它自己的文件，也就是 `todo.md`、`reflect/`、`handoffs/` 和它的指南 `CLAUDE.md`。别的操作要是会弹出权限确认框，就直接拒绝，总管接着干别的：没人在电脑前点“同意”，一个确认框就会让所有事停下。想让它多做一些，就在 `permissions.allow` 里加一条规则。
+总管目录里的 `.claude/settings.json` 准许它：运行 `slack-dm` 和 `orch`；看 agent 的屏幕，读 `~/code` 下面你的项目；写它自己的文件，也就是 `todo.md`、`reflect/`、`handoffs/` 和它的指南 `CLAUDE.md`。别的操作要是会弹出权限确认框，就直接拒绝，总管接着干别的：没人在电脑前点“同意”，一个确认框就会让所有事停下。想让它多做一些，就在 `permissions.allow` 里加一条规则。auto 模式下，别的操作由 Claude Code 自己决定准不准，所以总管也可以改你项目里的文件、提交。
 
 总管启动的 agent，权限和你自己的 Claude Code 一样。Claude Code 2.1.283 和更新的版本一启动就是 auto 模式，agent 干活不用问。如果你的一启动是 Manual 模式，agent 第一次改文件就会停下，只有你到电脑前才能点“同意”。那就在 `~/.claude/settings.json` 里写 `"permissions": {"defaultMode": "auto"}`。
 
@@ -240,14 +242,16 @@ orchplay 只装在你的机器上：每次调用时，外层脚本通过 ssh 把
 
 cron 每分钟跑一次 `orch-watch`，事情就不用等到下一次例行。装上以后你会看到：
 
-- 派出去的 agent 做完一轮、停在确认框上、或回复开头是 `[NEEDS ORCHESTRATOR]` 时，总管两分钟内收到一条 `[Watch]` 消息。agent 这一轮结束了、但它自己的后台任务还在跑时，等后台任务完了才告诉总管（永远不结束的命令，比如开着的服务：30 分钟后告诉）。
+- 派出去的 agent 做完一轮、停在确认框上、回复开头是 `[NEEDS ORCHESTRATOR]`、或干到一半不见了时，总管两分钟内收到一条 `[Watch]` 消息。agent 这一轮结束了、但它自己的后台任务还在跑时，等后台任务完了才告诉总管（永远不结束的命令，比如开着的服务：30 分钟后告诉）。
 - 总管停在确认框或选择框上满 5 分钟，会被按一次 Esc，问题改到 Slack 上问你。
 - 总管的 Claude Code 退出了、或它的窗口关了，会在原来的目录用 `claude --continue` 重开。
 - 没送到的例行事项会补送。
 - 你的 Slack 消息两分钟没被读，空闲的总管会被叫去读。
 - 出现 `API Error` 以后叫总管接着干，最多三次。
 
-总管的输入框里有你没发出去的字时，它什么都不输入。要停掉它：运行 `crontab -e`，删掉 `orch-watch` 那一行；你想自己退出总管之前要先删，否则它又会被开起来。它做过什么记在 `~/.local/state/orchestrator/watch.log`。
+你打了还没发出去的字，不会被别人接着打字发出去：总管的输入框里有你的字时，`orch-watch`、`orch-tick`、`orch-refresh` 都不往里打字。这些字原样放了 30 分钟、又有事要告诉总管时，`orch-watch` 用 Claude Code 的暂存功能（`ctrl+s`）先把字收起来，送完消息字自动回到框里。例行事项送得进去，你的字也不会丢。夜间清理不这么做：它直接停下，写明原因。
+
+要停掉 `orch-watch`：运行 `crontab -e`，删掉 `orch-watch` 那一行；你想自己退出总管之前要先删，否则它又会被开起来。它做过什么记在 `~/.local/state/orchestrator/watch.log`。
 
 它从环境变量读 `ORCH_AGENT` 和 `ORCH_WATCH_WAIT`（确认框或 API 报错可以停多少秒，默认 300），所以要写在 crontab 里。其他设置和 orch 一样。
 
@@ -258,7 +262,7 @@ cron 每分钟跑一次 `orch-watch`，事情就不用等到下一次例行。�
 1. 等总管空下来；
 2. 趁这一天的内容还在上下文里，让总管回头看一天，把最多三件可以交出去或自动化的事写进它目录里的 `reflect/<日期>.md`；
 3. 跑 `/handoff`，检查确实写出了新的交接文件；
-4. 跑 `/clear`，再跑 `/load-handover`：第二天上下文很小，但知道活干到哪了。
+4. 跑 `/clear`，再跑 `/load-handover`：第二天上下文很小，但知道活干到哪了；然后告诉总管继续干活。
 
 早上 Slack 的早报里，这些建议变成问题：
 

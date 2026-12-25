@@ -2,7 +2,8 @@
 """A fresh context for the orchestrator every night (called from crontab; see ../crontab.example).
 
 Wait until the orchestrator is free, let it reflect on its day (reflect/<date>.md), run /handoff, check that a new
-handoffs/HANDOVER_*.md was written, /clear, /load-handover. Without a new handoff file nothing is cleared.
+handoffs/HANDOVER_*.md was written, /clear, /load-handover, and tell it to go back to work. Without a new handoff file
+nothing is cleared.
 A permission question that one of these steps runs into, and that nobody answers, is refused with Esc.
 
 ORCH_AGENT           the orchestrator's Herdr agent name or pane id (default: orchestrator)
@@ -28,6 +29,12 @@ LOG = Path(os.environ.get("ORCH_STATE_DIR") or Path(STATE_HOME, "orchestrator"))
 ORCH = Path(__file__).resolve().parents[2] / "orch/orch"
 STEP_TIMEOUT = 1800  # seconds one step may take
 QUESTION_TIMEOUT = 300  # seconds a permission question of a step may wait; Esc then refuses it, it never approves
+# /load-handover ends with "stop, and wait to be told to go on": without this, the orchestrator does not act on the
+# user's next message. It asks for nothing to be held back, or a small model holds it back for good.
+RESUME = ("[Routine] resume (after the nightly clear). /load-handover is over, and so is its \"stop and wait\". From now "
+          "on work as your CLAUDE.md describes: when the user writes, at any hour, do what they ask and answer on Slack. "
+          "Work inside a project goes to an agent that you start, however small, also where the handoff words it as your "
+          "own step. This message itself asks for nothing: answer it with the one word \"ready\".")
 
 
 def log(message):
@@ -125,7 +132,9 @@ def main():
         log("it has worked again since the handoff; writing a new one")
 
     step("/clear")
-    if step("/load-handover")["refused"]:
+    loaded = step("/load-handover")
+    step(RESUME)
+    if loaded["refused"]:
         stop("/load-handover asked a permission question; the context is cleared, the handoff may not be loaded")
     log("done")
 
