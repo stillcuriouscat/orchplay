@@ -8,6 +8,8 @@
     "allow": [
       "Bash(~/.claude/skills/slack-dm/slack-dm *)",
       "Bash(~/.claude/skills/orch/orch *)",
+      "Bash(herdr agent read *)",
+      "Bash(herdr --machine * agent read *)",
       "Read(~/code/**)",
       "Read(~/.local/state/orchestrator/**)",
       "Edit(todo.md)",

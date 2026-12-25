@@ -236,7 +236,7 @@ def claude_input_box(screen):
     box = rows[rules[-2] + 1:rules[-1]]
     if not box or not box[0].lstrip().startswith("❯"):
         return None
-    return re.sub(r"\s+", "", "".join(box)).removeprefix("❯")
+    return re.sub(r"\s+", "", "".join(box))[1:]  # without the ❯ it starts with
 
 
 def claude_input_holds(box, prompt):

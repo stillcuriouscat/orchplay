@@ -1,8 +1,9 @@
 # Testing orchplay
 
 Every test is a black-box test: it runs a real entry point (`slack-dm/slack-dm`, `slack-dm/slack_dm.py` fed on
-stdin the way the wrapper feeds it, `orch/orch`, `orchestrator/bin/orch-tick`, `orchestrator/bin/orch-refresh`) and replaces only what is outside
-this repository with fakes. No test imports the scripts or calls their functions.
+stdin the way the wrapper feeds it, `orch/orch`, `orchestrator/bin/orch-tick`, `orchestrator/bin/orch-refresh`,
+`orchestrator/bin/orch-watch`) and replaces only what is outside this repository with fakes. No test imports the
+scripts or calls their functions.
 
 ## Running the tests
 
@@ -61,6 +62,7 @@ fix it guards (a random part in the upload copy's name) it fails most runs, not 
 | `tests/test_orch_collect_scroll.py` | `orch/orch collect` | A herdr that keeps the view's state: scrolled up until ctrl+End arrives, or stuck |
 | `tests/test_orch_tick.py` | `orchestrator/bin/orch-tick` under `bash` | `herdr` and `notify-send` recorders in `~/.local/bin`, with `PATH=/usr/bin:/bin` as under cron |
 | `tests/test_orch_refresh.py` | `orchestrator/bin/orch-refresh`, with the real `orch/orch` | An orchestrator as `herdr` in `~/.local/bin` that writes the files each step should write and empties its screen on `/clear`; a `notify-send` recorder; a faster clock for `orch-refresh` |
+| `tests/test_orch_watch.py` | `orchestrator/bin/orch-watch`, run the way cron runs it | A herdr that keeps the agents and their screens; the fake Slack for the unread messages |
 | `tests/test_docs.py` | the docs themselves, against `orch --help`, `slack-dm --help` and runs of the README's own code blocks | The fake Slack and the fake herdr from the two files above |
 
 Every test gets its own `HOME` under pytest's `tmp_path`, so config files, state, logs and handoff files never

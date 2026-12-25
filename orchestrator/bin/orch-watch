@@ -1,0 +1,327 @@
+#!/usr/bin/env python3
+"""orch-watch: one look at the agents and at the orchestrator; cron runs it every minute (see ../crontab.example).
+
+It tells the orchestrator when a dispatched agent ends a turn, stops at a box or asks for it. It helps the
+orchestrator itself: Esc on a box nobody answers, `claude --continue` when it is gone, routines that did not reach it,
+unread Slack messages, "go on" after an API error. It types nothing while the input box holds text of the user's.
+
+Environment: ORCH_AGENT (the orchestrator's agent name, default orchestrator), ORCH_WATCH_WAIT (seconds a box or an
+API error may stand, default 300). Other settings are orch's. Log: watch.log in ORCH_STATE_DIR.
+"""
+import datetime
+import fcntl
+import json
+import os
+import re
+import signal
+import subprocess
+import sys
+import time
+import types
+from pathlib import Path
+
+# cron's PATH has neither herdr nor claude
+os.environ["PATH"] = f"{Path.home()}/.local/bin:/usr/local/bin:{os.environ.get('PATH', '/usr/bin:/bin')}"
+ORCH = Path(__file__).resolve().parents[2] / "orch/orch"
+orch = types.ModuleType("orch")
+orch.__file__ = str(ORCH)
+exec(compile(ORCH.read_text(), str(ORCH), "exec"), vars(orch))
+
+AGENT = os.environ.get("ORCH_AGENT") or "orchestrator"
+WAIT = float(os.environ.get("ORCH_WATCH_WAIT") or 300)
+SLACK_AS = "Orchestrator · orchestrator"  # as in ../settings.json: the command it hands on polls under this name
+SLACK_MIN_AGE = 120  # the orchestrator's own Slack watch gets this long first
+MAX_MESSAGE = 700    # Claude Code folds a paste over 800 characters into "[Pasted text]", which hides whose it is
+ANSI = re.compile(r"(\x1b\[[0-?]*[ -/]*[@-~])")
+# How Claude Code draws what is not typed text in its input box: dim, the cursor, or a grey (a suggestion).
+GHOST = re.compile(r"2|7|90|38;2;(\d+);\1;\1|38;5;(?:8|2(?:3[2-9]|4\d|5[0-5]))")
+ASKS = re.compile(r"^\s*[●•]\s*\[NEEDS ORCHESTRATOR\]", re.M)
+# Claude Code's last row of a turn that leaves a command of its own running: it goes on when that ends.
+STILL_RUNNING = re.compile(r"^✻ .* still running", re.M)
+
+
+def log(text):
+    with open(orch.STATE_DIR / "watch.log", "a") as f:
+        f.write(f"{datetime.datetime.now():%F %T} {text}\n")
+
+
+def complain(state, text):
+    """Log a failure once, not every minute: again only after a run that did not have it."""
+    if text not in state["failed_before"] and text not in state["failed"]:
+        log(text)
+    state["failed"].append(text)
+
+
+def visible(*extra):
+    """The orchestrator's screen."""
+    return orch.herdr("agent", "read", AGENT, "--source", "visible", "--lines", "60", *extra)
+
+
+def squeezed(text):
+    return re.sub(r"\s+", "", text)
+
+
+def input_box():
+    """What the user (or a lost Enter) left in the orchestrator's input box; None when no input box is drawn."""
+    rows = []
+    for row in visible("--format", "ansi").replace("\r", "").split("\n"):
+        plain = ANSI.sub("", row)
+        if not orch.CLAUDE_RULE.match(plain):
+            plain, hidden = "", False
+            for part in ANSI.split(row):
+                if ANSI.match(part):
+                    if part.endswith("m"):
+                        params = part[2:-1]
+                        hidden = bool(GHOST.fullmatch(params)) or (hidden and params not in ("", "0"))
+                else:
+                    plain += "".join(c for c in part if not hidden or c == "❯")
+        rows.append(plain)
+    return orch.claude_input_box(orch.without_side_panel("\n".join(rows)))
+
+
+def dispatched():
+    """The latest dispatch.jsonl row of each (machine, agent name)."""
+    try:
+        lines = (orch.STATE_DIR / "dispatch.jsonl").read_text().splitlines()
+    except FileNotFoundError:
+        return {}
+    return {(r.get("machine") or "", r["name"]): r for r in map(json.loads, lines)}
+
+
+def queue_news(state, machine, a, first, now):
+    """Queue what there is to say about one agent. A turn or a box is told once, and only when a second look still
+    finds it: a turn can go on a moment later, and a box can be answered at once."""
+    name, status = a["name"], a["agent_status"]
+    key = f"{name}@{machine}"
+    label, cli = (f"{name} on {machine}", f"--machine {machine} ") if machine else (name, "")
+    if status == "blocked":
+        turn = f"{a.get('terminal_id')}:box:{a.get('state_change_seq')}"
+    elif status in ("idle", "done"):
+        # completion_seq stays when the user looks at the pane (done -> idle); an older herdr does not give it
+        seq = a.get("completion_seq") or (status == "done" and a.get("state_change_seq"))
+        if not seq:
+            return
+        turn = f"{a.get('terminal_id')}:{seq}"
+    else:
+        return
+    if state["told"].get(key) == turn:
+        return
+    if first and status != "blocked":  # just installed: what ended before is not news
+        state["told"][key] = turn
+        return
+    if state["seen"].get(key) != turn:
+        state["seen"][key] = turn
+        return
+    if status == "blocked":
+        text = f"{label} is stopped at a box: herdr {cli}agent read {name} --source visible"
+    else:
+        screen, _ = orch.read_latest(name, status, a["pane_id"], "recent-unwrapped")
+        if (orch.BACKGROUND_WAIT.search(orch.final_summary(screen, 5))
+                or orch.BACKGROUND_AGENT_ROW.search("\n".join(screen.splitlines()[-15:]))):
+            return  # it goes on by itself
+        asks = ASKS.search(orch.final_summary(screen, 1000))
+        if not STILL_RUNNING.search(orch.final_summary(screen, 3)):
+            state["held"].pop(key, None)
+        # a command it left running may never end (a server): after six waits (30 min) that agent is told as usual
+        elif not asks and now - state["held"].setdefault(key, now) < 6 * WAIT:
+            return
+        text = (f"{label} {'asks for you [NEEDS ORCHESTRATOR]' if asks else 'finished a turn'}: "
+                f"~/.claude/skills/orch/orch {cli}collect {name}")
+    state["told"][key] = turn
+    state["queue"].append(text)
+
+
+def watch_agents(state, agents, now):
+    first = "told" not in state
+    state.setdefault("told", {})
+    state.setdefault("seen", {})
+    state.setdefault("held", {})
+    rows = dispatched()
+    rows.pop(("", AGENT), None)
+    for machine in sorted({m for m, _ in rows}):
+        orch.MACHINE = machine or None
+        try:
+            live = orch.herdr("agent", "list")["agents"] if machine else agents
+            for a in live:
+                if (machine, a.get("name")) in rows:
+                    queue_news(state, machine, a, first, now)
+        except orch.HerdrError as e:
+            complain(state, f"agents{' on ' + machine if machine else ''}: {e}")
+        finally:
+            orch.MACHINE = None
+
+
+def missed_routines(state):
+    """orch-tick notes each routine it could not deliver in missed.tsv; queue one late copy of each."""
+    path, taken = orch.STATE_DIR / "missed.tsv", orch.STATE_DIR / "missed.taken"
+    if not path.exists():
+        return
+    path.replace(taken)  # orch-tick may be writing: take the file first
+    for line in taken.read_text().splitlines():
+        routine, due = line.split("\t")
+        head = f"[Routine, sent late] {routine} "
+        state["queue"] = [q for q in state["queue"] if not q.startswith(head)]
+        state["queue"].append(f'{head}was due {due} and did not reach you: run it now as the "Routines" section of '
+                              "your CLAUDE.md describes.")
+    taken.unlink()
+
+
+def revive(state, agents):
+    """No agent has the orchestrator's name: name it again, or start it again where it was. None before it was ever
+    seen. Returns its herdr row."""
+    was = state.get("orch")
+    if not was:
+        return None
+    for a in agents:  # a restarted herdr server brings agents back without their names
+        session = (a.get("agent_session") or {}).get("value")
+        if not a.get("name") and (a["pane_id"] == was["pane"] or (session and session == was["session"])):
+            orch.herdr("agent", "rename", a["pane_id"], AGENT)
+            log(f"gave the agent in {a['pane_id']} the name {AGENT} again")
+            return dict(a, name=AGENT)
+    if was["pane"] not in [p["pane_id"] for p in orch.herdr("pane", "list")["panes"]]:
+        created = orch.herdr("workspace", "create", "--cwd", was["cwd"], "--label", AGENT, "--no-focus")
+        was["pane"] = created["root_pane"]["pane_id"]
+    notice = ("You had exited, or your pane was closed, so orch-watch started you again with `claude --continue`. "
+              "Start your Slack watch again and go on with your work.")
+    if notice not in state["queue"]:
+        state["queue"].insert(0, notice)
+    row = dispatched().get(("", AGENT)) or {}
+    orch.herdr("agent", "start", AGENT, "--kind", "claude", "--pane", was["pane"], "--timeout", "60000", "--",
+               "--continue", *row.get("agent_args", []))
+    log(f"started {AGENT} again in {was['pane']} ({was['cwd']}) with claude --continue")
+    return orch.agent_info(AGENT)
+
+
+def unblock(state, me, now):
+    """A box nobody answered for WAIT seconds gets Esc: the user may be at the computer until then."""
+    if (state.get("box") or [None])[0] != me["state_change_seq"]:
+        state["box"] = [me["state_change_seq"], now]
+    since = state["box"][1]
+    if now - since < WAIT:
+        return me
+    rows = visible().splitlines()
+    # a box is drawn under a rule; take what is under the last rule that has more than a key hint below it
+    start = 0
+    for i, row in enumerate(rows):
+        if orch.CLAUDE_RULE.match(row) and sum(1 for r in rows[i + 1:] if r.strip()) > 2:
+            start = i + 1
+    shown = " / ".join([r.strip() for r in rows[start:] if r.strip(" \t─━╌")][-12:])[:400]
+    orch.herdr("agent", "send-keys", AGENT, "esc")
+    log(f"Esc on a box that stood for {int(now - since)} s: {shown}")
+    state["queue"].insert(0, f"You stopped at a box for {round(WAIT / 60)} min with nobody answering, so orch-watch "
+                             f"pressed Esc. The box: «{shown}». If the user has to decide, ask on Slack with a "
+                             "numbered question. Then go on with your work.")
+    del state["box"]
+    orch.herdr("agent", "wait", AGENT, "--until", "idle", "--until", "done", "--timeout", "10000", check=False)
+    return orch.agent_info(AGENT)
+
+
+def unread_slack(state, cwd, now):
+    """slack-dm's one-line notice when the user's messages have waited unread, else None; nothing is marked read."""
+    r = subprocess.run([str(orch.SLACK), "--channel", orch.SLACK_CHANNEL, "--as", SLACK_AS, "unread",
+                        "--min-age", str(SLACK_MIN_AGE)], cwd=cwd, capture_output=True, text=True, timeout=90)
+    if r.returncode:
+        complain(state, f"slack-dm unread failed: {r.stderr.strip()[-200:]}")
+        return None
+    line = r.stdout.strip()
+    if not line:
+        state.pop("slack", None)
+        return None
+    told, at = state.get("slack") or ["", 0]
+    return None if line == told and now - at < 2 * WAIT else line
+
+
+def api_error_due(state, now):
+    """True when the orchestrator has stood on an API error for WAIT seconds; three times at most."""
+    turn = orch.final_summary(visible(), 1000)
+    blocks = [r for r in turn.splitlines() if re.match(r"\s*[●∷⎿]\s", r)]
+    if not (blocks and re.match(r"\s*[●∷⎿]\s+(?:Please run /login · )?API Error", blocks[-1])):
+        state.pop("api", None)
+        return False
+    count, since = state.setdefault("api", [0, now])
+    return count < 3 and now - since >= WAIT
+
+
+def deliver(state, me, now):
+    """Put all there is to say into one message, unless the input box holds something."""
+    idle = me["agent_status"] in ("idle", "done")
+    slack = unread_slack(state, me.get("cwd"), now) if idle else None
+    api = idle and api_error_due(state, now)
+    if not (state["queue"] or slack or api):
+        return
+    box = input_box()
+    if box is None:
+        return
+    if box:
+        if box.startswith(("[Watch", "[Routine]")):  # typed by a script, its Enter got lost
+            orch.herdr("agent", "send-keys", AGENT, "enter")
+            log("pressed Enter on a message left in the input box")
+        return
+    parts = ["Your last turn stopped on an API Error. Please go on."] if api else []
+    sent = []
+    for item in state["queue"]:
+        if parts and len(" | ".join(parts + [item])) > MAX_MESSAGE - len(slack or ""):
+            break
+        parts.append(item)
+        sent.append(item)
+    if slack:
+        parts.append(f"Unread on Slack, run the command as it is:\n{slack}")
+    stamp = f"[Watch {datetime.datetime.fromtimestamp(now):%H:%M}]"
+    text = f"{stamp} " + " | ".join(parts)
+    # orch prompt sees that the agent took the message. Its exit 3 says typed, not seen taken: a turn that fails at once
+    # (no API) is never seen, and a lost Enter leaves the text in the box (the next round presses it). Either way the
+    # screen shows the message, and it is not to be typed again.
+    r = subprocess.run([sys.executable, str(ORCH), "prompt", AGENT, text], capture_output=True, text=True,
+                       timeout=150)
+    if r.returncode != 0 and not (r.returncode == 3 and squeezed(stamp) in squeezed(visible())):
+        complain(state, f"not delivered: {r.stderr.strip()[-200:]}")
+        return
+    log(f"told {AGENT}: {text}")
+    state["queue"] = state["queue"][len(sent):]
+    if slack:
+        state["slack"] = [slack, now]
+    if api:
+        state["api"] = [state["api"][0] + 1, now]
+
+
+def look(state, now):
+    agents = orch.herdr("agent", "list")["agents"]
+    me = next((a for a in agents if a.get("name") == AGENT), None) or revive(state, agents)
+    watch_agents(state, agents, now)
+    missed_routines(state)
+    if me is None:
+        return
+    state["orch"] = {"pane": me["pane_id"], "cwd": me.get("cwd"),
+                     "session": (me.get("agent_session") or {}).get("value")}
+    if me["agent_status"] == "blocked":
+        me = unblock(state, me, now)
+    else:
+        state.pop("box", None)
+    if me["agent_status"] != "blocked":
+        deliver(state, me, now)
+
+
+def main():
+    orch.STATE_DIR.mkdir(parents=True, exist_ok=True)
+    with open(orch.STATE_DIR / "watch.lock", "w") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            return  # the last run is still at work
+        signal.alarm(600)  # a call that hangs for good must not stop every later run
+        path = orch.STATE_DIR / "watch.json"
+        state = json.loads(path.read_text()) if path.exists() else {}
+        state.setdefault("queue", [])
+        state["failed_before"], state["failed"] = state.get("failed", []), []
+        try:
+            look(state, time.time())
+        except (orch.HerdrError, OSError, subprocess.TimeoutExpired) as e:
+            complain(state, str(e))
+        finally:
+            tmp = path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(state, ensure_ascii=False))
+            tmp.replace(path)
+
+
+if __name__ == "__main__":
+    main()

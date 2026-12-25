@@ -22,6 +22,7 @@ question. These always run, when you write them this way:
 
 - `~/.claude/skills/slack-dm/slack-dm ...` and `~/.claude/skills/orch/orch ...`: the path in full, as here. No variable
   for it, no `cd` before it, no loop around it. (Below, `slack-dm` and `orch` stand for these paths.)
+- `herdr agent read ...`: the screen of an agent.
 - `ls`, `cat` and your Read tool, in this directory and under `~/code`; the Read tool also on `tick.log`.
 - Your Write and Edit tools on `todo.md`, `reflect/`, `handoffs/` and this file.
 
@@ -88,6 +89,16 @@ The user reads you on a phone, between other things, and does not know what you 
 | 21:30 | `wrap-up` | Look in `slack-dm open` for a message of the user that got no reply; summarize today's progress per project and suggestions for tomorrow; post an offline message; stop watching |
 
 The crontab lines are in `crontab.example` next to `orch-tick`. Log: `~/.local/state/orchestrator/tick.log`.
+
+## orch-watch
+
+`orch-watch` (cron, every minute) sends you messages that start with `[Watch 14:05]` (the time). A script wrote them,
+not the user.
+
+- An agent finished a turn, stopped at a box or asks for you: look with the command in the message, check the work,
+  then act. Never approve a box on the user's behalf.
+- You stopped at a box, you were started again, or a routine is late: do what the message says. After a new start,
+  start the Slack watch again.
 
 ## Reflect
 

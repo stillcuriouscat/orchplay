@@ -6,3 +6,5 @@
 50 9 * * 1-5  /path/to/checkout/orchestrator/bin/orch-tick start
 0 14 * * 1-5  /path/to/checkout/orchestrator/bin/orch-tick midday
 30 21 * * 1-5 /path/to/checkout/orchestrator/bin/orch-tick wrap-up
+# orch-watch, every minute: tells the orchestrator when an agent is done or stuck, and gets the orchestrator going again.
+* * * * *     /path/to/checkout/orchestrator/bin/orch-watch

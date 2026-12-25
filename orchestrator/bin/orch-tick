@@ -3,7 +3,7 @@
 # Usage: orch-tick <routine-name>   (called from crontab; see ../crontab.example)
 # ORCH_AGENT: the orchestrator's Herdr agent name or pane id (default: orchestrator).
 # Log: ${ORCH_STATE_DIR:-~/.local/state/orchestrator}/tick.log; a failed delivery also pops up a desktop notification
-# and ends with exit status 1.
+# and ends with exit status 1. It is noted in missed.tsv there too, and orch-watch sends it late.
 set -u
 export PATH="$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin:${PATH:-}"
 AGENT="${ORCH_AGENT:-orchestrator}"
@@ -22,6 +22,7 @@ rc=0
   else
     rc=1
     echo "$(date '+%F %T') FAILED"
+    printf '%s\t%s\n' "$routine" "$(date '+%F %a %H:%M')" >> "$LOG_DIR/missed.tsv"
     DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$(id -u)/bus" \
       notify-send -u critical -a "Orchestrator" "Routine not delivered" "$routine → $AGENT, see $LOG"
   fi

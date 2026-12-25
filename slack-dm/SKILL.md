@@ -32,6 +32,7 @@ $S open                             # what still waits, worked out from the log 
                                     # questions with no answer (number, day, first line; oldest first) and
                                     # the user's messages with no reply
 $S close 20.1 [21 ...]              # take a question (or all of a message) off that list
+$S unread [--min-age SEC]           # for a script: one "SLACK UNREAD …" line when messages wait, nothing marked read
 $S --channel C get <ts>             # one message (top-level, or a thread reply also sent to the channel), read-only:
                                     # {"channel","ts","from_user","text","permalink"}; fails if there is none
 

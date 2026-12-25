@@ -21,7 +21,8 @@ DOCS = [README, ROOT / "docs/testing.md", ROOT / "docs/troubleshooting.md", ROOT
         ROOT / "slack-dm/SKILL.md", ROOT / "orchestrator/CLAUDE.template.md"]
 # Flags the docs name that belong to other programs (docker, ssh, herdr, grep, Claude Code), not to orchplay.
 OTHER_PROGRAMS_FLAGS = {"--network", "--cap-drop", "--read-only", "--source", "--line-buffered", "--model",
-                        "--effort", "--lines", "--json", "--timeout", "--version", "--oneline", "--short"}
+                        "--effort", "--lines", "--json", "--timeout", "--version", "--oneline", "--short",
+                        "--continue"}
 
 
 def text(path):
@@ -188,7 +189,8 @@ def test_every_relative_link_in_the_docs_points_to_something_that_exists():
 
 def test_every_setting_in_the_readme_is_read_by_a_script_and_every_setting_read_is_in_the_readme():
     scripts = "".join(text(ROOT / p) for p in ("slack-dm/slack-dm", "slack-dm/slack_dm.py", "orch/orch",
-                                               "orchestrator/bin/orch-tick", "orchestrator/bin/orch-refresh"))
+                                               "orchestrator/bin/orch-tick", "orchestrator/bin/orch-refresh",
+                                               "orchestrator/bin/orch-watch"))
     tests = "".join(text(p) for p in (ROOT / "tests").glob("test_*.py"))
     named = set(re.findall(r"\b(?:SLACK_DM|ORCH)_[A-Z_]*[A-Z]\b", text(README)))
     read = set(re.findall(r"\b(?:SLACK_DM|ORCH)_[A-Z_]*[A-Z]\b", scripts))
@@ -207,6 +209,10 @@ def test_crontab_example_matches_the_routines_table_and_its_script_exists():
     lines = [l.split() for l in text(ROOT / "orchestrator/crontab.example").splitlines()
              if l.strip() and not l.startswith("#")]
     assert lines
+    watch = [l for l in lines if l[-1].endswith("/orch-watch")]
+    assert [l[:5] for l in watch] == [["*"] * 5]  # every minute
+    assert os.access(watch[0][5].replace("/path/to/checkout", str(ROOT)), os.X_OK)
+    lines.remove(watch[0])
     cron = set()
     for minute, hour, _dom, _month, dow, script, *routine in lines:
         path = Path(script.replace("/path/to/checkout", str(ROOT)))
@@ -234,7 +240,7 @@ def test_the_orchestrators_settings_let_its_guides_commands_run_and_refuse_the_r
     commands = [c for c in commands if c]
     assert len(commands) >= 10
     assert [c for c in commands if not c.startswith(tuple(f"{a} " for a in allowed))] == []
-    assert all((ROOT / a.replace("~/.claude/skills/", "")).is_file() for a in allowed)
+    assert all((ROOT / a.replace("~/.claude/skills/", "")).is_file() for a in allowed if a.startswith("~"))
     [group] = settings["hooks"]["PermissionRequest"]
     hook = ROOT / group["hooks"][0]["command"].replace("~/.claude/skills/", "")
     out = json.loads(subprocess.run([str(hook)], capture_output=True, text=True, check=True).stdout)
@@ -261,9 +267,10 @@ def test_readme_command_that_installs_the_routines_works_as_written(tmp_path):
                        env={"HOME": str(home), "PATH": f"{bin_dir}:/usr/bin:/bin"})
     assert r.returncode == 0, r.stderr
     lines = [l for l in table.read_text().splitlines() if l and not l.startswith("#")]
-    assert lines[0] == "0 3 * * * /usr/bin/true" and len(lines) == 5
+    assert lines[0] == "0 3 * * * /usr/bin/true" and len(lines) == 6
     bin_path = f"{home}/code/orchplay/orchestrator/bin"
-    assert [l.split()[5] for l in lines[1:]] == [f"{bin_path}/orch-refresh"] + [f"{bin_path}/orch-tick"] * 3
+    assert [l.split()[5] for l in lines[1:]] == ([f"{bin_path}/orch-refresh"] + [f"{bin_path}/orch-tick"] * 3
+                                                 + [f"{bin_path}/orch-watch"])
 
 
 def bash_block_after(doc, heading):
@@ -346,7 +353,8 @@ def test_readme_command_that_starts_the_orchestrator_works_as_written(tmp_path):
     assert start[2] == "orchestrator"  # the name orch-tick prompts by default (ORCH_AGENT)
     assert 'AGENT="${ORCH_AGENT:-orchestrator}"' in text(ROOT / "orchestrator/bin/orch-tick")
     prompt = next(c for c in calls if c[:2] == ["agent", "prompt"])
-    assert prompt[3] == "Read CLAUDE.md, post an online message to #orchestrator, and start the watch."  # --no-footer: no rules
+    assert prompt[3] == "Read CLAUDE.md, post an online message to #orchestrator, and start the watch."
+    # --no-footer: no rules after it
 
 
 @pytest.mark.parametrize("doc", DOCS, ids=lambda p: str(p.relative_to(ROOT)))
