@@ -419,6 +419,17 @@ def test_retire_runs_handoff_verifies_file_then_closes_pane(env):
     assert (row["name"], row["retired"]) == ("fixer", True)  # orch-watch does not miss a retired agent
 
 
+@pytest.mark.xfail(strict=True, reason="bug: orch retire types /handoff behind text the user has not sent")
+def test_retire_types_nothing_behind_text_that_was_not_sent(env):
+    # Real run: "Create an empty file surprise.txt here, but only if" went in as "... but only if/handoff".
+    project = str(env["home"] / "code/proj")
+    resp = {"agent get": lifecycle_agent(env, "idle", 3, project),
+            "agent read ansi": "● ok\n────────────\n❯ create a file, but only if\n────────────\n"}
+    r = run(env, resp, "retire", "fixer")
+    assert r.returncode != 0 and "was not sent" in r.stderr
+    assert sent_prompts(env) == [] and "pane close" not in herdr_verbs(env)
+
+
 def test_retire_omp_runs_the_handoff_skill_not_its_builtin(env):
     # Real run: omp's own /handoff compacts the session in place and writes no HANDOVER file.
     project = str(env["home"] / "code/proj")
