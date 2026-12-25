@@ -11,6 +11,7 @@ file is the only copy and nothing has to be installed on that host. Usage:
     python3 - <channel> <who> peek < slack_dm.py                   # the human's new messages as JSON lines, then
                                                                    # {"cursor": ts}; nothing is marked read yet
     python3 - <channel> <who> ack <ts> < slack_dm.py               # mark everything up to ts read
+    python3 - <channel> <who> unread < slack_dm.py                 # the ts of each unread message; changes nothing
     python3 - <channel> <who> get <ts> < slack_dm.py               # one top-level message as JSON, read-only
     python3 - - <who> channels < slack_dm.py                       # list the channels the bot is in
 <channel> is "dm" (the bot's DM with the human), a channel ID, or #name. Each channel has its own state file, so
@@ -360,6 +361,13 @@ def command(name, who, cmd):
             s["last_ts"] = max(oldest, sys.argv[4], key=float)
         s["poller"], s["polled_at"] = who, now
         save(path, s)
+    elif cmd == "unread":
+        # Only a look, for a script: no read position, no poller lease and no log line, so it never gets in the way
+        # of the agent that polls this channel.
+        oldest = s.get("last_ts", "0")
+        for m in history_since(ch, oldest):
+            if float(m["ts"]) > float(oldest) and from_user(m):
+                print(json.dumps({"ts": m["ts"]}))
     elif cmd == "get":
         # Read-only, so a caller can check who wrote a message (e.g. the human's consent) without touching the
         # message number, the read position or the poller. Only top-level messages: history has no thread replies.

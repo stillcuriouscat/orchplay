@@ -1,7 +1,7 @@
 # Testing orchplay
 
 Every test is a black-box test: it runs a real entry point (`slack-dm/slack-dm`, `slack-dm/slack_dm.py` fed on
-stdin the way the wrapper feeds it, `orch/orch`, `orchestrator/bin/orch-tick`) and replaces only what is outside
+stdin the way the wrapper feeds it, `orch/orch`, `orchestrator/bin/orch-tick`, `orchestrator/bin/orch-watch`) and replaces only what is outside
 this repository with fakes. No test imports the scripts or calls their functions.
 
 ## Running the tests
@@ -43,7 +43,7 @@ Expected result: everything passes, with one skipped test.
 - `xfail`: known bugs, each with its reason in the `xfail` marker. Each one is `strict`: when the bug gets
   fixed, the test passes, and the run reports that as a failure. Then remove the marker. None is open at the moment.
 
-A clean run reads `235 passed, 1 skipped`.
+A clean run reads `271 passed, 1 skipped`.
 
 `test_a_post_slack_took_but_answered_too_late_keeps_its_number` waits out slack_dm.py's real 30-second limit on
 a Slack answer.
@@ -59,6 +59,7 @@ fix it guards (a random part in the upload copy's name) it fails most runs, not 
 | `tests/test_orch.py` | `orch/orch` | A recorder installed as `herdr`, `ssh` and `slack-dm` on `PATH`; it logs each call to `calls.jsonl` and answers from `responses.json`. For two orch runs at once, a herdr that keeps state instead (`STATEFUL_HERDR`) |
 | `tests/test_orch_collect_scroll.py` | `orch/orch collect` | A herdr that keeps the view's state: scrolled up until ctrl+End arrives, or stuck |
 | `tests/test_orch_tick.py` | `orchestrator/bin/orch-tick` under `bash` | `herdr` and `notify-send` recorders in `~/.local/bin`, with `PATH=/usr/bin:/bin` as under cron |
+| `tests/test_orch_watch.py` | `orchestrator/bin/orch-watch`, run the way cron runs it | A herdr that keeps the agents and their screens; the fake Slack for the unread messages |
 | `tests/test_docs.py` | the docs themselves, against `orch --help`, `slack-dm --help` and runs of the README's own code blocks | The fake Slack and the fake herdr from the two files above |
 
 Every test gets its own `HOME` under pytest's `tmp_path`, so config files, state, logs and handoff files never

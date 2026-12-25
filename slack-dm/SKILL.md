@@ -26,6 +26,7 @@ $S watch [--until "2026-10-14 20:45"] [--interval 30] [--remind 600]
                                     # nothing marked read
 $S watch --once [--until "2026-10-14 20:45"]   # wait for messages, print them like poll, mark them read, exit
 $S channels                         # the channels the bot is in: {"id","name","private"} per line
+$S unread [--min-age SEC]           # for a script: one "SLACK UNREAD …" line when messages wait, nothing marked read
 $S --channel C get <ts>             # one message (top-level, or a thread reply also sent to the channel), read-only:
                                     # {"channel","ts","from_user","text","permalink"}; fails if there is none
 

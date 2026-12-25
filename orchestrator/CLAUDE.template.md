@@ -47,6 +47,16 @@ $S --channel '#orchestrator' --as Orchestrator watch --until '21:30'       # run
 
 The crontab lines are in `crontab.example` next to `orch-tick`. Log: `~/.local/state/orchestrator/tick.log`.
 
+## orch-watch
+
+`orch-watch` (cron, every minute) sends you messages that start with `[Watch 14:05]` (the time). A script wrote them,
+not the user.
+
+- An agent finished a turn, stopped at a box or asks for you: look with the command in the message, check the work,
+  then act. Never approve a box on the user's behalf.
+- You stopped at a box, you were started again, or a routine is late: do what the message says. After a new start,
+  start the Slack watch again.
+
 ## Inspection
 
 1. `orch status`: which agents are working, idle or blocked. Report blocked agents to the user; never approve

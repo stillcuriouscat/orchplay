@@ -218,9 +218,29 @@ The default paths follow `XDG_CONFIG_HOME` and `XDG_STATE_HOME` when those are s
    (crontab -l 2>/dev/null; sed "s|/path/to/checkout|$HOME/code/orchplay|" \
      ~/code/orchplay/orchestrator/crontab.example) | crontab -
    ```
-   `orch-tick` logs to `~/.local/state/orchestrator/tick.log`.
+   `orch-tick` logs to `~/.local/state/orchestrator/tick.log`. The same lines install [`orch-watch`](#orch-watch).
 6. Before `orch retire` closes an agent, the agent writes a handoff file, `handoffs/HANDOVER_<time>.md`, in its
    project. To keep these files out of git, add `handoffs/` to the project's `.gitignore`.
+
+### orch-watch
+
+cron runs `orch-watch` every minute, so that nothing waits for the next routine. What you see once it is installed:
+
+- When a dispatched agent ends a turn, stops at a box or starts its reply with `[NEEDS ORCHESTRATOR]`, the
+  orchestrator gets a `[Watch]` message within two minutes. A turn that leaves the agent's own background work
+  running is told when that work ends (a command that never ends, such as a server: after 30 minutes).
+- When the orchestrator stands at a box for 5 minutes, it gets Esc, and asks you on Slack instead.
+- When its Claude Code exits or its pane is closed, it is started again there with `claude --continue`.
+- A routine that did not get through is sent late.
+- When your Slack messages stay unread for two minutes, the idle orchestrator is told to read them.
+- After an `API Error` it is told to go on, at most three times.
+
+It types nothing while the orchestrator's input box holds your text. To stop it, run `crontab -e` and delete the
+`orch-watch` line; do that before you quit the orchestrator on purpose, or it comes back. It logs what it did to
+`~/.local/state/orchestrator/watch.log`.
+
+It takes `ORCH_AGENT` and `ORCH_WATCH_WAIT` (seconds a box or an API error may stand, default 300) from its
+environment, so set them in the crontab. The other settings are orch's.
 
 ### orch settings
 
@@ -255,6 +275,7 @@ $S watch --once --until '21:30'           # print the first replies like poll an
                                           # only at exit)
 $S --channel C get <ts>                   # one message as JSON: who wrote it, text, permalink (read-only)
 $S channels                               # the channels the bot is in, one JSON line each
+$S unread [--min-age 120]                 # for a script: one line when messages wait; marks nothing read
 
 O=~/.claude/skills/orch/orch
 $O status                                 # every agent, blocked ones first; --json for a script

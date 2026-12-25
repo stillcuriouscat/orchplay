@@ -13,6 +13,10 @@
 #   slack-dm [--channel C] [--as NAME] watch --once [--until TIME] [--interval SEC]
 #                                                           wait for the human's messages, then print them like poll
 #                                                           and exit. TIME is anything `date -d` takes.
+#   slack-dm [--channel C] [--as NAME] unread [--min-age SEC]
+#                                                           for a script: print one "SLACK UNREAD <n> ..." line when
+#                                                           messages wait (the oldest at least SEC old), else nothing;
+#                                                           it marks nothing read
 #   slack-dm [--channel C] get TS                           print the top-level message TS as one JSON line: who
 #                                                           wrote it (from_user), text, permalink; read-only
 #   slack-dm channels                                       list the channels the bot is in
@@ -125,10 +129,23 @@ announce() {
   fi
   newest=${tss##*$'\n'} now=$(date +%s)
   if [[ $newest != "$told" ]] || (( remind > 0 && now - told_at >= remind )); then
-    printf 'SLACK UNREAD %s (oldest %s), read them with: %s\n' "$(wc -l <<<"$tss")" \
-      "$(date -d "@${tss%%.*}" +%T)" "$read_cmd" || return 1
+    unread_notice "$tss" || return 1
     told=$newest told_at=$now
   fi
+}
+
+# unread_notice TSS: the line for the unread messages with these timestamps, oldest first, and the command that reads
+# them: same channel, name, directory and settings, so it polls as the same poller and reads the same state. One
+# command without "&&", since a Claude Code notification shows "&" as "&amp;".
+unread_notice() {
+  local cmd name
+  cmd="env -C $(quote "$PWD")"
+  for name in SLACK_DM_CONFIG SLACK_DM_HOST SLACK_DM_USER SLACK_DM_TOKEN_CMD SLACK_DM_TOKEN_FILE SLACK_DM_STATE_DIR \
+              SLACK_DM_API XDG_CONFIG_HOME XDG_STATE_HOME; do
+    [[ -z ${!name:-} ]] || cmd+=" $name=$(quote "${!name}")"
+  done
+  cmd+=" $(quote "$(readlink -f "$0")") --channel $(quote "$CHANNEL") --as $(quote "$AS") poll"
+  printf 'SLACK UNREAD %s (oldest %s), read them with: %s\n' "$(wc -l <<<"$1")" "$(date -d "@${1%%.*}" +%T)" "$cmd"
 }
 
 # Options go before the command. One after it (`post --channel C`) used to be ignored, and the message went to the
@@ -170,6 +187,15 @@ case ${1:-} in
     out=$(helper peek)
     deliver "$out" || true
     ;;
+  unread)
+    min_age=0
+    if [[ ${2:-} == --min-age && $# -eq 3 ]]; then min_age=$3; elif [[ $# -ne 1 ]]; then extra unread "$2"; fi
+    out=$(helper unread)
+    tss=$(sed -n 's/^{"ts": "\([0-9.]*\)".*/\1/p' <<<"$out")
+    if [[ -n $tss ]] && (( $(date +%s) - ${tss%%.*} >= min_age )); then
+      unread_notice "$tss"
+    fi
+    ;;
   channels)
     [[ $# -eq 1 ]] || extra channels "$2"
     helper channels
@@ -190,14 +216,6 @@ case ${1:-} in
         *) echo "unknown option $1" >&2; exit 2 ;;
       esac
     done
-    # The agent reads with this command: same channel, name, directory and settings, so it polls as the same poller and
-    # reads the same state. One command without "&&", since a Claude Code notification shows "&" as "&amp;".
-    read_cmd="env -C $(quote "$PWD")"
-    for name in SLACK_DM_CONFIG SLACK_DM_HOST SLACK_DM_USER SLACK_DM_TOKEN_CMD SLACK_DM_TOKEN_FILE SLACK_DM_STATE_DIR \
-                SLACK_DM_API XDG_CONFIG_HOME XDG_STATE_HOME; do
-      [[ -z ${!name:-} ]] || read_cmd+=" $name=$(quote "${!name}")"
-    done
-    read_cmd+=" $(quote "$(readlink -f "$0")") --channel $(quote "$CHANNEL") --as $(quote "$AS") poll"
     fails=0 told="" told_at=0
     while true; do
       if [[ -n $until_epoch && $(date +%s) -ge $until_epoch ]]; then

@@ -21,7 +21,7 @@ DOCS = [README, ROOT / "docs/testing.md", ROOT / "docs/troubleshooting.md", ROOT
         ROOT / "slack-dm/SKILL.md", ROOT / "orchestrator/CLAUDE.template.md"]
 # Flags the docs name that belong to other programs (docker, ssh, herdr, grep, Claude Code), not to orchplay.
 OTHER_PROGRAMS_FLAGS = {"--network", "--cap-drop", "--read-only", "--source", "--line-buffered", "--model",
-                        "--effort", "--lines", "--json", "--timeout", "--version"}
+                        "--effort", "--lines", "--json", "--timeout", "--version", "--continue"}
 
 
 def text(path):
@@ -185,7 +185,7 @@ def test_every_relative_link_in_the_docs_points_to_something_that_exists():
 
 def test_every_setting_in_the_readme_is_read_by_a_script_and_every_setting_read_is_in_the_readme():
     scripts = "".join(text(ROOT / p) for p in ("slack-dm/slack-dm", "slack-dm/slack_dm.py", "orch/orch",
-                                               "orchestrator/bin/orch-tick"))
+                                               "orchestrator/bin/orch-tick", "orchestrator/bin/orch-watch"))
     tests = "".join(text(p) for p in (ROOT / "tests").glob("test_*.py"))
     named = set(re.findall(r"\b(?:SLACK_DM|ORCH)_[A-Z_]*[A-Z]\b", text(README)))
     read = set(re.findall(r"\b(?:SLACK_DM|ORCH)_[A-Z_]*[A-Z]\b", scripts))
@@ -204,6 +204,10 @@ def test_crontab_example_matches_the_routines_table_and_its_script_exists():
     lines = [l.split() for l in text(ROOT / "orchestrator/crontab.example").splitlines()
              if l.strip() and not l.startswith("#")]
     assert lines
+    watch = [l for l in lines if l[-1].endswith("/orch-watch")]
+    assert [l[:5] for l in watch] == [["*"] * 5]  # every minute
+    assert os.access(watch[0][5].replace("/path/to/checkout", str(ROOT)), os.X_OK)
+    lines.remove(watch[0])
     cron = set()
     for minute, hour, _dom, _month, dow, script, routine in lines:
         assert dow == "1-5"  # the table says Mon-Fri
@@ -234,8 +238,9 @@ def test_readme_command_that_installs_the_routines_works_as_written(tmp_path):
                        env={"HOME": str(home), "PATH": f"{bin_dir}:/usr/bin:/bin"})
     assert r.returncode == 0, r.stderr
     lines = [l for l in table.read_text().splitlines() if l and not l.startswith("#")]
-    assert lines[0] == "0 3 * * * /usr/bin/true" and len(lines) == 4
-    assert [l.split()[5] for l in lines[1:]] == [f"{home}/code/orchplay/orchestrator/bin/orch-tick"] * 3
+    assert lines[0] == "0 3 * * * /usr/bin/true" and len(lines) == 5
+    bin_dir = f"{home}/code/orchplay/orchestrator/bin"
+    assert [l.split()[5] for l in lines[1:]] == [f"{bin_dir}/orch-tick"] * 3 + [f"{bin_dir}/orch-watch"]
 
 
 def bash_block_after(doc, heading):

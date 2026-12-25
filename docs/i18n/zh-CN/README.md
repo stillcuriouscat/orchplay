@@ -197,8 +197,23 @@ orchplay 只装在你的机器上：每次调用时，外层脚本通过 ssh 把
    (crontab -l 2>/dev/null; sed "s|/path/to/checkout|$HOME/code/orchplay|" \
      ~/code/orchplay/orchestrator/crontab.example) | crontab -
    ```
-   `orch-tick` 的日志在 `~/.local/state/orchestrator/tick.log`。
+   `orch-tick` 的日志在 `~/.local/state/orchestrator/tick.log`。同样这几行也装上了 [`orch-watch`](#orch-watch)。
 6. `orch retire` 关掉一个 agent 之前，agent 会在项目里写一份交接文件 `handoffs/HANDOVER_<时间>.md`。不想让这些文件进 git，就把 `handoffs/` 加进那个项目的 `.gitignore`。
+
+### orch-watch
+
+cron 每分钟跑一次 `orch-watch`，事情就不用等到下一次例行。装上以后你会看到：
+
+- 派出去的 agent 做完一轮、停在确认框上、或回复开头是 `[NEEDS ORCHESTRATOR]` 时，总管两分钟内收到一条 `[Watch]` 消息。agent 这一轮结束了、但它自己的后台任务还在跑时，等后台任务完了才告诉总管（永远不结束的命令，比如开着的服务：30 分钟后告诉）。
+- 总管停在确认框或选择框上满 5 分钟，会被按一次 Esc，问题改到 Slack 上问你。
+- 总管的 Claude Code 退出了、或它的窗口关了，会在原来的目录用 `claude --continue` 重开。
+- 没送到的例行事项会补送。
+- 你的 Slack 消息两分钟没被读，空闲的总管会被叫去读。
+- 出现 `API Error` 以后叫总管接着干，最多三次。
+
+总管的输入框里有你没发出去的字时，它什么都不输入。要停掉它：运行 `crontab -e`，删掉 `orch-watch` 那一行；你想自己退出总管之前要先删，否则它又会被开起来。它做过什么记在 `~/.local/state/orchestrator/watch.log`。
+
+它从环境变量读 `ORCH_AGENT` 和 `ORCH_WATCH_WAIT`（确认框或 API 报错可以停多少秒，默认 300），所以要写在 crontab 里。其他设置和 orch 一样。
 
 ### orch 的设置
 
@@ -231,6 +246,7 @@ $S watch --once --until '21:30'           # print the first replies like poll an
                                           # only at exit)
 $S --channel C get <ts>                   # one message as JSON: who wrote it, text, permalink (read-only)
 $S channels                               # the channels the bot is in, one JSON line each
+$S unread [--min-age 120]                 # for a script: one line when messages wait; marks nothing read
 
 O=~/.claude/skills/orch/orch
 $O status                                 # every agent, blocked ones first; --json for a script
