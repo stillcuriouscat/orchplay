@@ -1,11 +1,39 @@
 # orchplay
 
 **One agent manages your coding agents, so you do not have to babysit them.** You talk only to the **orchestrator**,
-a Claude Code agent in [Herdr TUI](https://herdr.dev/tui/) (the terminal program, not the Herdr desktop app). Three
-times a workday it wakes up and goes through your projects: it hands the next tasks to Claude Code, Codex and omp
-agents, follows up, gives stuck agents a push, and checks finished work before you see it, sending back what falls
-short. Only the decisions that are yours reach you, on
-**Slack**, numbered, so that you answer them from your phone in one line.
+a Claude Code agent in [Herdr TUI](https://herdr.dev/tui/) (the terminal program, not the Herdr desktop app). It runs
+your other agents, and only the decisions that are yours reach you, on Slack.
+
+## What it does
+
+- **You talk to one agent.** It gives the work to Claude Code, Codex and omp agents and follows up. Before an agent
+  closes, it writes down where the work stands, so the next one can go on. ([Using it](#using-it))
+- **You answer from your phone.** Reports, questions and demo videos come to Slack, in plain words. Each option says
+  what happens if you pick it. ([Set up slack-dm](#set-up-slack-dm))
+- **Every message and every question has a number.** You answer `20.1.A 21.1.B` in one line, hours later, and each
+  answer finds its question. ([Example](#numbered-conversations))
+- **No question gets lost.** What you have not answered is on one list, and comes again every workday at 14:00.
+  ([Example](#numbered-conversations))
+- **It checks on your projects three times a workday.** A morning report, a look at midday, a summary in the evening.
+  ([Set up the orchestrator](#set-up-the-orchestrator))
+- **A stopped agent does not sit there for hours.** When one is done, stuck or has a question, the orchestrator knows
+  within a minute or two. It checks the result, gets the agent going again, or passes the question on to you.
+  ([Set up the orchestrator](#set-up-the-orchestrator))
+- **The orchestrator gets up again by itself.** A small script looks at it every minute. If it hangs or quits,
+  the script starts it again and tells it which reports and checks it missed.
+  ([Set up the orchestrator](#set-up-the-orchestrator))
+- **Work is checked before you see it.** A second agent compares it with what you asked for, in your own words, and
+  sends back what falls short. ([Dispatch](orchestrator/CLAUDE.template.md#dispatch))
+- **Small jobs get a small model.** When your quota runs low, fewer agents run. Two agents never work in the same copy
+  of the code at once. ([Dispatch](orchestrator/CLAUDE.template.md#dispatch))
+- **It keeps its promises.** When it says "at noon", it writes that down in `todo.md` and reads it in every routine.
+  ([Promises](orchestrator/CLAUDE.template.md#promises-and-queued-work))
+- **You say what it may decide alone.** At first that is the next step of work you gave it, sending work back and
+  restarting a stuck agent. It asks before it spends money, deletes or publishes. The list grows when you say yes.
+  ([What you decide](orchestrator/CLAUDE.template.md#what-you-decide))
+- **Every night it starts fresh.** A long conversation makes an agent slow and forgetful. So it writes down where the
+  work stands and starts a new one. In the morning it suggests chores that a script or an agent could take over.
+  ([Set up the orchestrator](#set-up-the-orchestrator))
 
 ![orchplay demo, 20 seconds: the orchestrator hands a task to an omp agent in Herdr, checks the finished work, and asks on Slack only when a decision is yours](docs/orchplay-demo.gif)
 
@@ -40,13 +68,8 @@ Running several coding agents is a lot of small management: start the next task,
 check whether "done" is really done, find the one question that needs you. Done by hand, project by project, it
 takes your day. And when you are away, the agents stop and wait, or they guess.
 
-orchplay gives that management to an agent and keeps your part small:
-
-- **You set the standard and make the decisions; the orchestrator does the rest.** It dispatches, follows up and
-  checks the work, itself or with a reviewer agent, and sends back what does not meet your standard.
-- **It asks on Slack.** Reports, questions and demo videos go to your phone.
-- **Every message and question has a number.** You answer `20.1.A 21.1.B`, hours later, and each answer still finds
-  its question. The midday sweep posts again what is still waiting for you.
+orchplay gives that management to an agent. You set the standard and make the decisions; the orchestrator does the
+rest.
 
 ## What is in this repository
 
