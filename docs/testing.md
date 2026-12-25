@@ -42,9 +42,9 @@ Expected result: everything passes, with one skipped test.
 - `skipped`: the Claude Code `grep` replay of the lost-replies case runs only when `SLACK_DM_TEST_CLAUDE_BIN`
   names a claude binary; with `make test`, that binary must also be mounted into the container.
 - `xfail`: known bugs, each with its reason in the `xfail` marker. Each one is `strict`: when the bug gets
-  fixed, the test passes, and the run reports that as a failure. Then remove the marker. None is open at the moment.
+  fixed, the test passes, and the run reports that as a failure. Then remove the marker. Three are open at the moment.
 
-A clean run reads `348 passed, 1 skipped`.
+A clean run reads `348 passed, 1 skipped, 3 xfailed`.
 
 `test_a_post_slack_took_but_answered_too_late_keeps_its_number` waits out slack_dm.py's real 30-second limit on
 a Slack answer.

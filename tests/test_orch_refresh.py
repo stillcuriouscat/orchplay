@@ -115,13 +115,14 @@ def refresh(tmp_path):
             time.sleep = lambda seconds: now.__setitem__(0, now[0] + seconds)
     """))
 
-    def run(busy=0, hands_off=True, reflects=True, clears=True, user_talks=False, box=None, **env):
+    def run(busy=0, hands_off=True, reflects=True, clears=True, user_talks=False, box=None, draft="", **env):
         (fake / "conf.json").write_text(json.dumps({"busy": busy, "hands_off": hands_off, "reflects": reflects,
                                                     "clears": clears, "user_talks": user_talks,
                                                     "box": box}))
         (fake / "state.json").write_text(json.dumps({"status": "idle", "seq": 1, "completion": 1, "looks": 0,
                                                      "handoffs": 0, "user_talks": 0, "box": False,
-                                                     "screen": "● Good night.\n────────────\n❯ \n────────────\n"}))
+                                                     "screen": "● Good night.\n────────────\n"
+                                                               f"❯ {draft}\n────────────\n"}))
         until = datetime.datetime.now() + datetime.timedelta(minutes=2)
         r = subprocess.run([str(REFRESH)], capture_output=True, text=True, timeout=120,
                            env={"HOME": str(home), "PATH": f"{Path(sys.executable).parent}:/usr/bin:/bin", "FAKE_DIR": str(fake),
@@ -175,6 +176,14 @@ def test_an_orchestrator_that_stays_busy_keeps_its_context(refresh):
     assert r.returncode == 1
     assert r.sent == []  # nothing was typed into it
     assert "STOPPED" in r.log and "still busy" in r.log
+
+
+@pytest.mark.xfail(strict=True, reason="bug: orch-refresh types behind text the user has not sent, and sends both")
+def test_text_the_user_was_still_typing_is_not_sent(refresh):
+    # Real run: "delete the handoffs folder in ~/code/app, but only after" went in with the reflect routine, and the
+    # orchestrator deleted the folder.
+    r = refresh(draft="delete the folder, but only after")
+    assert r.sent == []
 
 
 def test_without_a_new_handoff_nothing_is_cleared(refresh):

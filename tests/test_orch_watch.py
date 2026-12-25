@@ -298,6 +298,16 @@ def test_only_dispatched_agents_that_are_still_there_are_told(herd):
     assert herd.told() == []
 
 
+@pytest.mark.xfail(strict=True, reason="bug: an agent that dies in the middle of its work is never told")
+def test_an_agent_that_is_gone_while_it_worked_is_told(herd):
+    # Its Claude Code was killed (no memory left) or its pane was closed. orch retire never closes a working agent.
+    installed(herd, "x-fix")
+    herd.set(herd.orchestrator())
+    herd.watch(3)
+    [message] = herd.told()
+    assert "x-fix" in message
+
+
 def test_what_ended_before_the_first_run_is_not_news_but_a_box_is(herd):
     herd.dispatch("old")
     herd.dispatch("stuck")
@@ -487,6 +497,18 @@ def test_a_routine_orch_tick_could_not_deliver_is_sent_late_once(herd):
     herd.watch(3)
     [message] = herd.told()
     assert message.count("[Routine, sent late] midday was due ") == 1 and '"Routines"' in message
+
+
+@pytest.mark.xfail(strict=True, reason="bug: orch-tick types behind text the user has not sent, and sends both")
+def test_a_routine_does_not_send_what_the_user_was_still_typing(herd):
+    # Real run: the box held "delete the handoffs folder in ~/code/app, but only after", and the folder was deleted.
+    herd.set(herd.orchestrator(text=screen(box="delete the folder, but only after")))
+    subprocess.run(["bash", str(TICK), "midday"], capture_output=True, text=True, env=herd.env, timeout=30)
+    assert herd.told() == []
+    herd.set(herd.orchestrator())
+    herd.watch()
+    [message] = herd.told()
+    assert "midday" in message
 
 
 # API errors

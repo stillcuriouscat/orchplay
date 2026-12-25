@@ -241,6 +241,8 @@ def test_the_orchestrators_settings_let_its_guides_commands_run_and_refuse_the_r
     assert len(commands) >= 10
     assert [c for c in commands if not c.startswith(tuple(f"{a} " for a in allowed))] == []
     assert all((ROOT / a.replace("~/.claude/skills/", "")).is_file() for a in allowed if a.startswith("~"))
+    # Of herdr only the reads: with send-keys the orchestrator could answer an agent's box for the user.
+    assert sorted(a for a in allowed if "herdr" in a) == ["herdr --machine * agent read", "herdr agent read"]
     [group] = settings["hooks"]["PermissionRequest"]
     hook = ROOT / group["hooks"][0]["command"].replace("~/.claude/skills/", "")
     out = json.loads(subprocess.run([str(hook)], capture_output=True, text=True, check=True).stdout)
