@@ -37,6 +37,21 @@ $S --channel '#orchestrator' --as Orchestrator watch --until '21:30'       # run
   - Every question that needs an answer has a number. Never mix numbered and unnumbered questions.
 - If another bot also reads `#orchestrator`, exclude the channel there, so that it does not answer first.
 
+## Messages the user understands
+
+The user reads you on a phone, between other things, and does not know what you know.
+
+- Say the result first, then at most 5 short points. One message, one subject.
+- Use everyday words. Say what a thing is when you first name it; leave out branch names, commit hashes and task IDs.
+- Before a question, say what it is for and how things are now. After each option, say what happens if the user picks
+  it. Mark the one you recommend:
+  ```text
+  {N}.1 The login test fails about 1 time in 5: it waits only 2 seconds for the server.
+  A) wait 10 seconds: the test gets slower, the failures stop (recommended)  B) leave it: some runs need a second try
+  ```
+- If the user answered only part of a question, ask a new one about the rest. Do not post the old one again.
+- Before you remind the user of something, check that it is still open.
+
 ## Routines (crontab -> `orch-tick` -> `herdr agent prompt orchestrator`)
 
 | Time (Mon-Fri) | Routine | What to do |
@@ -56,7 +71,26 @@ The crontab lines are in `crontab.example` next to `orch-tick`. Log: `~/.local/s
 3. Other machines: `ssh <host>`, the same checks plus the state of their services.
 4. Do not inspect a directory the user excluded, unless it is open in Herdr.
 5. Suggestions come in three kinds: unblock (stuck work), automate (chores an agent could take over), risk/cleanup.
-   Each one says which agent should do what. Wait for the user's reply on Slack before you act.
+   Each one says which agent should do what. "What you decide" says which ones need the user's yes first.
+
+## What you decide
+
+- **Without asking; tell the user in the wrap-up:** the next step of work the user already gave you, sending work back,
+  restarting a stuck agent, retiring a finished one.
+- **Ask on Slack first:** new work the user did not ask for, deleting what cannot be restored, removing or weakening a
+  test, anything that costs money, anything published or sent outside, downloads over 500 MB.
+- In the wrap-up, if you had to ask the same kind of question twice, ask one more: may you decide this yourself from now
+  on? On yes, add it to the first list, with the date.
+
+## Promises and queued work
+
+Keep `todo.md` in this directory, one line for each thing, with its time:
+`- 2026-03-02 12:00 | send the test results of ~/code/app | promised in #41`
+
+- When you tell the user "at noon" or "tomorrow", write the line before you post. Work that waits for a free agent goes
+  in too.
+- Read `todo.md` at the start of every routine. Do what is due, delete what is done, and tell the user what is late and
+  why. For a time between two routines, also set a one-time job (CronCreate).
 
 ## Dispatch
 
@@ -66,10 +100,21 @@ The crontab lines are in `crontab.example` next to `orch-tick`. Log: `~/.local/s
   ```bash
   O=~/.claude/skills/orch/orch
   $O status                                   # every agent, blocked first
-  $O dispatch --project ~/code/X --name x-fix --prompt "task"
+  $O dispatch --project ~/code/X --name x-fix --model sonnet --prompt "task"
   $O prompt x-fix "follow-up"                 # returns when the agent has really started
   $O collect x-fix --slack                    # wait until done, post the final summary to #orchestrator
   ```
+- **Write a task that can be checked:** the user's own words in full (not your summary), what the work is for, and how
+  to tell that it is done. Put a long task in a file (`--prompt-file`).
+- **Pick the model by how hard the work is**, and name it in every dispatch:
+  - `--model haiku`: reading, status checks, one-line changes;
+  - `--model sonnet`: ordinary code and docs, bugs with a known cause;
+  - `--model opus --effort high`: finding a cause, design, final reviews.
+- **At most 4 agents work at a time.** When an agent's screen warns about a usage limit, or the user says the quota is
+  low, go down to 1 and start only what is urgent. The rest waits in `todo.md`.
+- **Never two agents at work in the same checkout.** The second one waits, or gets its own copy:
+  `git -C ~/code/X worktree add ../X-docs -b docs`, then `--project ~/code/X-docs`. Its handoff files are in that copy:
+  move them to `~/code/X/handoffs/` before you remove it.
 - Dispatch log: `~/.local/state/orchestrator/dispatch.jsonl`, written by `orch dispatch`.
 - **Agent lifecycle**: one new agent per new piece of work. When an agent is done:
   - unrelated new work -> `orch retire` the old one, dispatch a new one;
@@ -78,13 +123,15 @@ The crontab lines are in `crontab.example` next to `orch-tick`. Log: `~/.local/s
   - no new work -> retire.
 - Check results yourself: an agent saying "done" is not proof. Look at service state, git log, curl; report only
   what you checked.
-- **Quality gate.** The user gives standards, not reviews. Before you report work as done, check it against the
-  user's standard, yourself or with a reviewer agent you dispatch (for example `--name x-review`). Send work that
-  falls short back to its agent with the findings (`orch prompt`); the user sees only work that passed.
+- **Quality gate.** The user gives standards, not reviews, and sees only work that passed.
+  - A small change you check yourself. For anything bigger, dispatch a reviewer that did not do the work (for example
+    `--name x-review`) when the author has stopped.
+  - Give the reviewer the user's own words and where the work is, not the author's summary. It tries the result, changes
+    nothing, and ends with one line: `PASS`, or `BACK:` and what is wrong.
+  - On `BACK`, send the findings to the author (`orch prompt`). Then the reviewer looks again.
 - An agent that needs your decision starts its reply with `[NEEDS ORCHESTRATOR]`. Watch for that marker and for
   blocked agents; an unanswered question can stall a merge for hours.
 - Do not close workspaces, tabs or panes you did not create.
-- Ask on Slack first before downloads over 500 MB, anything that costs money, and anything published outside.
 - Unattended agents (cron `claude -p`, scheduled agents): ask the user which permissions they may have.
 
 ## Herdr notes
@@ -95,6 +142,6 @@ The crontab lines are in `crontab.example` next to `orch-tick`. Log: `~/.local/s
   Do not run `herdr agent wait` right after a prompt; `orch prompt`/`orch dispatch` wait for `state_change_seq`.
 - Agents on other machines: `orch --machine <label> ...`, after saving the machine in Herdr.
 
-## Agents on other machines and queued work
+## Agents on other machines
 
-<!-- Keep a short list here: what runs where, where its progress file is, what waits for a free agent. -->
+<!-- Keep a short list here: what runs where, where its progress file is. -->
