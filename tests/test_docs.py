@@ -346,7 +346,7 @@ def test_readme_command_that_starts_the_orchestrator_works_as_written(tmp_path):
     assert start[2] == "orchestrator"  # the name orch-tick prompts by default (ORCH_AGENT)
     assert 'AGENT="${ORCH_AGENT:-orchestrator}"' in text(ROOT / "orchestrator/bin/orch-tick")
     prompt = next(c for c in calls if c[:2] == ["agent", "prompt"])
-    assert prompt[3] == "Read CLAUDE.md, then post an online message to #orchestrator."  # --no-footer: no rules
+    assert prompt[3] == "Read CLAUDE.md, post an online message to #orchestrator, and start the watch."  # --no-footer: no rules
 
 
 @pytest.mark.parametrize("doc", DOCS, ids=lambda p: str(p.relative_to(ROOT)))

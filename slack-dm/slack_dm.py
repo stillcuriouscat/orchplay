@@ -316,14 +316,14 @@ def questions_in(text):
 
 
 def waiting(ch, s):
-    """({id: (when asked, first line)}, [(ts, text)]): the questions with no answer, oldest first, and the human's
-    messages with no reply: all but those a later post was written after reading."""
+    """({id: (when asked, first line)}, [(ts, text)], ids): the questions with no answer, oldest first; the human's
+    messages with no reply: all but those a later post was written after reading; every question ever asked."""
     try:
         with open(LOG) as f:
             lines = f.readlines()
     except FileNotFoundError:
         lines = []
-    asked, unanswered = {}, []
+    asked, unanswered, ever = {}, [], []
     for line in lines:
         try:
             e = json.loads(line)
@@ -336,13 +336,14 @@ def waiting(ch, s):
             unanswered = [u for u in unanswered if float(u[0]) > float(e.get("read", "inf"))]
             for q, first in questions_in(e["text"]).items():
                 asked[q] = (e.get("ts") or e.get("at"), first)
+                ever.append(q)
         else:
             for q in answered(e["text"], e.get("reply_to", {}), asked):
                 del asked[q]
             unanswered.append((e["ts"], e["text"]))
     for q in s.get("closed", []):
         asked.pop(q, None)
-    return asked, unanswered
+    return asked, unanswered, ever
 
 
 def logged_channel(name):
@@ -367,17 +368,21 @@ def open_or_close(name, cmd):
     lock = open(path + ".lock", "w")
     fcntl.flock(lock, fcntl.LOCK_EX)
     s = load(path)
-    asked, unanswered = waiting(ch, s)
+    asked, unanswered, ever = waiting(ch, s)
     if cmd == "close":
         chosen = []
         for ref in sys.argv[4:]:
-            hit = [q for q in asked if ref in (q, q.split(".")[0])]
+            hit = [q for q in ever if ref in (q, q.split(".")[0])]
             if not hit:
-                raise SystemExit(f"no open question {ref}")
+                raise SystemExit(f"no question {ref}")
             chosen += hit
+        done = [q for q in chosen if q not in asked]
+        chosen = [q for q in chosen if q in asked]
         s["closed"] = s.get("closed", []) + chosen
         save(path, s)
-        print("closed " + " ".join(chosen))
+        for what, which in (("already closed", done), ("closed", chosen)):
+            if which:
+                print(what, *which)
         return
     if asked:
         print("Open questions:")

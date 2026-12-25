@@ -2,5 +2,5 @@
 # The orchestrator's PermissionRequest hook (orchestrator/settings.json): refuse what would stop at a permission
 # question, since nobody may be there to answer it, and say what does run.
 cat <<'END'
-{"hookSpecificOutput": {"hookEventName": "PermissionRequest", "decision": {"behavior": "deny", "message": "Not allowed here, and nobody is at the computer to say yes. If it is one of your own commands, write it as your guide does: one command that starts with ~/.claude/skills/slack-dm/slack-dm or ~/.claude/skills/orch/orch, without a variable, cd or loop. To look at a repository: ~/.claude/skills/orch/orch git DIR log|status|diff|show. Otherwise give the work to an agent, or go on without it and tell the user on Slack."}}}
+{"hookSpecificOutput": {"hookEventName": "PermissionRequest", "decision": {"behavior": "deny", "message": "Not allowed here, and nobody is at the computer to say yes. If it is one of your own commands, write it as your guide does: one command that starts with ~/.claude/skills/slack-dm/slack-dm or ~/.claude/skills/orch/orch, without a variable, cd or loop. To look at a repository: ~/.claude/skills/orch/orch git DIR log|status|diff|show. Otherwise give the work to an agent that you start with orch dispatch (your own subagents have the same limits), or go on without it and tell the user on Slack."}}}
 END

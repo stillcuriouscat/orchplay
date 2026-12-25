@@ -219,7 +219,7 @@ orchplay 只装在你的机器上：每次调用时，外层脚本通过 ssh 把
 4. 在 Herdr 里启动总管，agent 名字用 `orchestrator`，例如：
    ```bash
    ~/.claude/skills/orch/orch dispatch --project ~/code/orchestrator --name orchestrator --no-footer \
-     --prompt "Read CLAUDE.md, then post an online message to #orchestrator."
+     --prompt "Read CLAUDE.md, post an online message to #orchestrator, and start the watch."
    ```
    然后在 `#orchestrator` 里给它派活，例如：“In ~/code/app, fix the failing login test.”
 5. 装上例行事项（周一到周五 09:50、14:00、21:30；另外每天 02:00 做[夜间清理](#夜间清理)）：

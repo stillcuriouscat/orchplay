@@ -196,11 +196,21 @@ def test_close_takes_a_question_or_a_whole_message_off_the_list(chat):
     assert chat.open()[0] == ["1.1", "2.1"]
 
 
-def test_close_of_a_question_that_is_not_open_says_so_and_closes_nothing(chat):
+def test_close_of_a_question_that_was_never_asked_says_so_and_closes_nothing(chat):
     chat.bot(TWO)
     r = run(chat.slack, "close", "1.1", "7.1")
-    assert r.returncode != 0 and "no open question 7.1" in r.stderr
+    assert r.returncode != 0 and "no question 7.1" in r.stderr
     assert chat.open()[0] == ["1.1", "1.2"]
+
+
+def test_close_of_an_answered_question_is_no_error(chat):
+    # An agent writes `close 1.1 && post ...`; when the user's reply had closed 1.1 already, the post must still go out.
+    chat.bot(TWO)
+    chat.human("1.1 A")
+    r = run(chat.slack, "close", "1.1", "1.2")
+    assert (r.returncode, r.stdout) == (0, "already closed 1.1\nclosed 1.2\n"), r.stderr
+    assert run(chat.slack, "close", "1").returncode == 0
+    assert chat.open()[0] == []
 
 
 def test_each_channel_has_its_own_list_and_open_asks_slack_nothing(slack):

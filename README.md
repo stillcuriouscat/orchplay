@@ -259,7 +259,7 @@ The default paths follow `XDG_CONFIG_HOME` and `XDG_STATE_HOME` when those are s
 4. Start the orchestrator in Herdr under the agent name `orchestrator`, for example:
    ```bash
    ~/.claude/skills/orch/orch dispatch --project ~/code/orchestrator --name orchestrator --no-footer \
-     --prompt "Read CLAUDE.md, then post an online message to #orchestrator."
+     --prompt "Read CLAUDE.md, post an online message to #orchestrator, and start the watch."
    ```
    Then give it work in `#orchestrator`, for example: "In ~/code/app, fix the failing login test."
 5. Install the routines (09:50, 14:00 and 21:30, Monday to Friday, and the [nightly refresh](#the-nightly-refresh)

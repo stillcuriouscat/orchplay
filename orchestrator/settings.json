@@ -3,11 +3,13 @@
     "SLACK_DM_CHANNEL": "#orchestrator",
     "SLACK_DM_AS": "Orchestrator · orchestrator"
   },
+  "attribution": {"commit": "", "pr": ""},
   "permissions": {
     "allow": [
       "Bash(~/.claude/skills/slack-dm/slack-dm *)",
       "Bash(~/.claude/skills/orch/orch *)",
       "Read(~/code/**)",
+      "Read(~/.local/state/orchestrator/**)",
       "Edit(todo.md)",
       "Edit(reflect/**)",
       "Edit(handoffs/**)",

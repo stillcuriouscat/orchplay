@@ -22,11 +22,12 @@ question. These always run, when you write them this way:
 
 - `~/.claude/skills/slack-dm/slack-dm ...` and `~/.claude/skills/orch/orch ...`: the path in full, as here. No variable
   for it, no `cd` before it, no loop around it. (Below, `slack-dm` and `orch` stand for these paths.)
-- `ls`, `cat` and your Read tool, in this directory and under `~/code`.
+- `ls`, `cat` and your Read tool, in this directory and under `~/code`; the Read tool also on `tick.log`.
 - Your Write and Edit tools on `todo.md`, `reflect/`, `handoffs/` and this file.
 
-When a call is refused, use one of these, or give the work to an agent. Do not try the same thing in other words. If
-you need a command often, ask the user on Slack to add it to `.claude/settings.json`.
+When a call is refused, use one of these, or give the work to an agent that you start with `orch dispatch`; your own
+subagents have the same limits as you. Do not try the same thing in other words. If you need a command often, ask the
+user on Slack to add it to `.claude/settings.json`.
 
 ## Slack
 
