@@ -10,8 +10,9 @@ disable-model-invocation: true
 Read only. Do not change, create or delete any file. Do not ask a question, because `orch dispatch --load-handover`
 sends the task when you have finished.
 
-Open files with the Read tool. In the shell, use only `ls` and `git` commands that change nothing: no loops, shell
-variables or scripts. Another command can stop at a permission question, and nobody may be there to answer it.
+Open files with the Read tool. In the shell, use only the commands in this file, as they are written. You are already
+in the project: no `git -C`, no `cd`, no loops, shell variables or scripts. Another command can stop at a permission
+question, and nobody may be there to answer it.
 
 ## 1. Read the handoff
 
