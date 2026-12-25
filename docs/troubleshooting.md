@@ -34,6 +34,8 @@ named here are read on that machine. For the usual setup mistakes, the line unde
 | `no such file: <path>` (exit code 2) | `upload` got a path that does not exist. |
 | `unexpected argument after <command>: <arg> (...)` (exit code 2) | Options such as `--channel` and `--as` go before the command: `slack-dm --channel C post`, not `slack-dm post --channel C`. |
 | `no message <ts> in <channel>` | `get` found no top-level message with that ts in that channel. |
+| `no open question <n.k>` | `close` got a number that `open` does not list, so it closed nothing. |
+| `nothing posted or polled in #<name> yet; ...` | `open` and `close` do not ask Slack, so they know a `#name` only after a `post` or `poll` with that name. For a log from before, use the channel ID. |
 | `SLACK POLL FAILING x<n>: <error>` (from `watch`) | The 3rd failed poll in a row, then every 20th. The watch keeps trying; the error says why. |
 
 What the scopes in the manifest are for:

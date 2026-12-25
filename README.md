@@ -77,6 +77,29 @@ Bot  #22 [Claude Code · billing] Got it: staging first and keep the column (20.
 
 The prefix `[Claude Code · billing]` says which agent wrote it and in which project directory.
 
+### What is still waiting
+
+`slack-dm open` lists the questions you have not answered and the messages you sent that got no reply. It works them
+out from its own log and does not ask Slack. After the example above, say you answer only `20.1.A` and ask for one
+more thing:
+
+```text
+$ slack-dm open
+Open questions:
+20.2  12-24  Keep the old column for a week? A) yes  B) drop it now
+21.1  12-24  Fix it now or open an issue? A) fix now  B) issue
+Messages from the user with no reply yet:
+12-24 15:02  20.1.A, and check the disk too
+```
+
+- An answer is `20.1.A`, `20.1A` or `20.1 A`, in either case, several in one message if you like. `20A` answers
+  every question of #20 with A.
+- In a reply to the thread (also sent to the channel), `A` answers a message that has one question, and `1A 2B`
+  answer its questions 1 and 2.
+- What the program cannot be sure of stays open. When you answer in your own words, or a question no longer matters,
+  the agent takes it off the list: `slack-dm close 21.1`.
+- A question is found where `N.1` starts a line, so write each on its own line.
+
 ## Install
 
 ```bash
@@ -248,6 +271,8 @@ S=~/.claude/skills/slack-dm/slack-dm
 printf '%s' "text with {N}.1 questions" | $S [--channel C] [--as NAME] post   # prints "#N <ts>"
 printf '%s' "note" | $S upload demo.mp4   # prints "#N <file id>"
 $S poll                                   # new replies as JSON lines, then marked read
+$S open                                   # questions with no answer, your messages with no reply
+$S close 20.1 21                          # take 20.1 and every question of #21 off that list
 $S watch --until '21:30'                  # keep polling, print a notice while replies wait (run it in the
                                           # background, e.g. Claude Code's Monitor; read them with poll)
 $S watch --until '21:30' --interval 30 --remind 600   # the defaults: poll every 30 s, repeat the notice every 600 s
@@ -277,10 +302,12 @@ explains its error message.
 
 - `slack-dm` (bash) parses options and runs `slack_dm.py` (Python), here or over ssh with the script on stdin.
 - Each channel has a state file in the state directory (`state.json` for the DM, `state-<channel ID>.json` for a
-  channel): the message counter, the timestamp read up to, and the current poller. `dm.log` records every message
-  sent and received, one JSON line each: `kind` (`sent` or `received`), `channel`, `text`, and `ts`, the Slack
-  message ts (an upload's line has none). With your workspace's URL,
-  `https://<workspace>.slack.com/archives/<channel>/p<ts without the dot>` links to the message.
+  channel): the message counter, the timestamp read up to, the current poller, and the questions closed by hand.
+  `dm.log` records every message sent and received, one JSON line each: `kind` (`sent` or `received`), `channel`,
+  `text`, and `ts`, the Slack message ts (an upload's line has none). With your workspace's URL,
+  `https://<workspace>.slack.com/archives/<channel>/p<ts without the dot>` links to the message. For `open`, a thread
+  reply's line also has `reply_to`, a sent line has `read` (how far your messages had been read), and an upload's
+  line has `at` (the time).
 - **At-least-once delivery.** slack-dm prints the new messages first and marks them read after that. If the
   connection drops in between, the next poll returns the same messages again. A poll returns at most 50 messages,
   the oldest first; the next poll returns the rest.

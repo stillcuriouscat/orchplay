@@ -16,6 +16,9 @@
 #   slack-dm [--channel C] get TS                           print the top-level message TS as one JSON line: who
 #                                                           wrote it (from_user), text, permalink; read-only
 #   slack-dm channels                                       list the channels the bot is in
+#   slack-dm [--channel C] open                             what still waits, from the log: the questions with no
+#                                                           answer, and the human's messages with no reply
+#   slack-dm [--channel C] close 20.1 [21 ...]              take questions off that list: answered in words, or void
 # C: dm (default; the bot's DM with the human), a channel ID, or '#name'.
 # Settings: SLACK_DM_HOST (ssh destination that runs slack_dm.py; empty or "local" runs it here), SLACK_DM_CHANNEL,
 # SLACK_DM_AS. Each comes from the environment, else from NAME=value lines in $SLACK_DM_CONFIG
@@ -173,6 +176,14 @@ case ${1:-} in
   channels)
     [[ $# -eq 1 ]] || extra channels "$2"
     helper channels
+    ;;
+  open)
+    [[ $# -eq 1 ]] || extra open "$2"
+    helper open
+    ;;
+  close)
+    [[ $# -ge 2 ]] || { usage >&2; exit 2; }
+    helper close "${@:2}"
     ;;
   get)
     [[ $# -eq 2 ]] || { usage >&2; exit 2; }

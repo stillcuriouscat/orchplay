@@ -42,8 +42,8 @@ $S --channel '#orchestrator' --as Orchestrator watch --until '21:30'       # run
 | Time (Mon-Fri) | Routine | What to do |
 |---|---|---|
 | 09:50 | `start` | Post an online message; inspect; post the morning report (suggestions for today); watch `#orchestrator` until 21:30 |
-| 14:00 | `midday` | `orch status` for progress and blockers; dispatch queued work when agents are free; post the decisions the user has to make |
-| 21:30 | `wrap-up` | Summarize today's progress per project and suggestions for tomorrow; post an offline message; stop watching |
+| 14:00 | `midday` | `orch status` for progress and blockers; dispatch queued work when agents are free; post the decisions the user has to make, and post again the questions `$S --channel '#orchestrator' open` still lists, under their old numbers and no others (`close 20.1` first for one the user answered in words) |
+| 21:30 | `wrap-up` | First look in `$S --channel '#orchestrator' open` for a message of the user that got no reply; summarize today's progress per project and suggestions for tomorrow; post an offline message; stop watching |
 
 The crontab lines are in `crontab.example` next to `orch-tick`. Log: `~/.local/state/orchestrator/tick.log`.
 

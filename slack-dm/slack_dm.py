@@ -13,6 +13,10 @@ file is the only copy and nothing has to be installed on that host. Usage:
     python3 - <channel> <who> ack <ts> < slack_dm.py               # mark everything up to ts read
     python3 - <channel> <who> get <ts> < slack_dm.py               # one top-level message as JSON, read-only
     python3 - - <who> channels < slack_dm.py                       # list the channels the bot is in
+    python3 - <channel> <who> open < slack_dm.py                   # from the log alone, without asking Slack: the
+                                                                   # questions with no answer, and the human's
+                                                                   # messages with no reply
+    python3 - <channel> <who> close <n.k | n>... < slack_dm.py     # take questions off that list by hand
 <channel> is "dm" (the bot's DM with the human), a channel ID, or #name. Each channel has its own state file, so
 agents on different channels never take each other's messages. <who> names the poller: a second poller on the
 same channel is refused while the first one polled in the last LEASE seconds.
@@ -27,7 +31,8 @@ Settings are read on the machine this runs on: the environment wins, then NAME=v
     SLACK_DM_TOKEN_FILE  (default ~/.config/slack-dm/token)
     SLACK_DM_STATE_DIR   state files, the message log and the upload directory (default ~/.local/state/slack-dm)
 """
-import base64, fcntl, functools, json, os, re, signal, subprocess, sys, time, urllib.error, urllib.parse, urllib.request
+import base64, fcntl, functools, glob, json, os, re, signal, subprocess, sys, time, unicodedata
+import urllib.error, urllib.parse, urllib.request
 
 HOME = os.path.expanduser("~")
 CONFIG_DIR = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.join(HOME, ".config"), "slack-dm")
@@ -239,9 +244,9 @@ def save(path, s):
     os.replace(path + ".tmp", path)
 
 
-def log(kind, ch, text, ts=None):
+def log(kind, ch, text, ts=None, **more):
     """One JSON line per message. ts (the Slack message ts, which links to it) comes last and only when known."""
-    entry = {"kind": kind, "channel": ch, "text": text}
+    entry = {"kind": kind, "channel": ch, "text": text, **more}
     if ts:
         entry["ts"] = ts
     with open(LOG, "a") as f:
@@ -269,6 +274,123 @@ def reply_to(m):
     return {"reply_to": {"ts": m["thread_ts"], "number": f"#{number.group(1)}" if number else None, "head": head}}
 
 
+# --- open and close: what still waits, worked out from dm.log ------------------------------------------------------
+
+# "20.1.A", "20.1A", "20.1 A", and "20A" for every question of #20. A letter after a space answers only when nothing
+# but punctuation or another number follows: in "20.1 a few things first" it is a word.
+ANSWER = re.compile(r"(?<![0-9A-Za-z.])(\d+)(?:[.。](\d+))?"
+                    r"(?:[.。、]?([A-D])(?![0-9A-Z])| +[A-D](?=[ \t]*(?:$|[\n,;.!?)/。、]|\d)))", re.I)
+# A thread reply made of nothing but letters, each with or without a question number: "A", "1A 2B".
+SHORT = r"(?:(\d{1,2})[.。、 ]?)?[A-D](?![0-9A-Z])[\s,;.。、]*"
+
+
+def answered(text, thread, asked):
+    """The ids in asked that the human's message answers. When it is not certain, the question stays open."""
+    text = unicodedata.normalize("NFKC", text).strip()  # full-width digits, letters, dots and commas
+    parent = (thread.get("number") or "").lstrip("#")
+    if parent and re.fullmatch(f"(?:{SHORT})+", text, re.I):
+        refs, own = [], [q for q in asked if q.split(".")[0] == parent]
+        for number in re.findall(SHORT, text, re.I):
+            if number:  # "1A" in the thread of #20 is its question 20.1
+                refs.append(f"{parent}.{number}" if f"{parent}.{number}" in own else number)
+            elif len(own) == 1:  # a bare letter says which question only when there is one
+                refs += own
+    else:
+        refs = [f"{n}.{k}" if k else n for n, k, letter in ANSWER.findall(text) if k or letter]
+    return [q for q in asked if q in refs or q.split(".")[0] in refs]
+
+
+def questions_in(text):
+    """{id: first line} of the questions in a message slack-dm sent. "<its number>.<k>" asks a question at the start
+    of a line. After the end of a sentence it does only as the next k, so "needs python 3.8" in #3 asks nothing."""
+    head = re.match(r"(?:<@\w+>\s*)?#(\d+) (?:\[[^\]\n]* · [^\]\n]*\]\s*)?", text)
+    if not head:
+        return {}
+    found = {}
+    pattern = (r"(^[\s•\-*_>]*|[.?!:][ \t]+|[。？！：][ \t]*)\*?%s\.(\d{1,2})(?![0-9A-Za-z])"
+               r"(?=\*?[.:：、)）]?\s*(.*))" % head.group(1))
+    for q in re.finditer(pattern, text[head.end():], re.M):
+        if not q.group(1).strip(" \t\r\n•-*_>") or int(q.group(2)) == len(found) + 1:
+            found.setdefault(f"{head.group(1)}.{q.group(2)}", q.group(3).strip())
+    return found
+
+
+def waiting(ch, s):
+    """({id: (when asked, first line)}, [(ts, text)]): the questions with no answer, oldest first, and the human's
+    messages with no reply: all but those a later post was written after reading."""
+    try:
+        with open(LOG) as f:
+            lines = f.readlines()
+    except FileNotFoundError:
+        lines = []
+    asked, unanswered = {}, []
+    for line in lines:
+        try:
+            e = json.loads(line)
+        except ValueError:
+            continue  # a line still being written
+        if e["channel"] != ch:
+            continue
+        if e["kind"] == "sent":
+            # A message not read when this post went out is not answered by it (a line without "read": all are).
+            unanswered = [u for u in unanswered if float(u[0]) > float(e.get("read", "inf"))]
+            for q, first in questions_in(e["text"]).items():
+                asked[q] = (e.get("ts") or e.get("at"), first)
+        else:
+            for q in answered(e["text"], e.get("reply_to", {}), asked):
+                del asked[q]
+            unanswered.append((e["ts"], e["text"]))
+    for q in s.get("closed", []):
+        asked.pop(q, None)
+    return asked, unanswered
+
+
+def logged_channel(name):
+    """resolve() without asking Slack: (channel ID, state file)."""
+    dm = load(DM_STATE).get("channel")
+    if name in ("dm", dm):
+        return dm, DM_STATE
+    if name.startswith("#"):
+        for path in glob.glob(os.path.join(DIR, "state-*.json")):
+            if load(path).get("name") == name:
+                return os.path.basename(path)[len("state-"):-len(".json")], path
+        raise SystemExit(f"nothing posted or polled in {name} yet; with an older log, give the channel ID instead")
+    return name, os.path.join(DIR, f"state-{name}.json")
+
+
+def when(ts, form="%m-%d"):
+    return time.strftime(form, time.localtime(float(ts))) if ts else "?"
+
+
+def open_or_close(name, cmd):
+    ch, path = logged_channel(name)
+    lock = open(path + ".lock", "w")
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    s = load(path)
+    asked, unanswered = waiting(ch, s)
+    if cmd == "close":
+        chosen = []
+        for ref in sys.argv[4:]:
+            hit = [q for q in asked if ref in (q, q.split(".")[0])]
+            if not hit:
+                raise SystemExit(f"no open question {ref}")
+            chosen += hit
+        s["closed"] = s.get("closed", []) + chosen
+        save(path, s)
+        print("closed " + " ".join(chosen))
+        return
+    if asked:
+        print("Open questions:")
+        for q, (ts, first) in asked.items():
+            print(f"{q}  {when(ts)}  {first}")
+    if unanswered:
+        print("Messages from the user with no reply yet:")
+        for ts, text in unanswered:
+            print(f"{when(ts, '%m-%d %H:%M')}  {' '.join(text.split()) or '(no text)'}")
+    if not asked and not unanswered:
+        print("Nothing open.")
+
+
 def main():
     name, who, cmd = sys.argv[1:4]
     if cmd != "upload":
@@ -294,6 +416,8 @@ def command(name, who, cmd):
         os.makedirs(UPLOADS, exist_ok=True)
         print(UPLOADS)
         return
+    if cmd in ("open", "close"):
+        return open_or_close(name, cmd)
     if not USER:
         raise SystemExit(f"SLACK_DM_USER is not set: put the human's Slack member ID in {CONFIG} "
                          "or in the environment of the machine that runs slack_dm.py")
@@ -304,6 +428,8 @@ def command(name, who, cmd):
     lock = open(path + ".lock", "w")
     fcntl.flock(lock, fcntl.LOCK_EX)
     s = load(path)
+    if name.startswith("#"):
+        s["name"] = name  # for open and close, which do not ask Slack
     if cmd in ("post", "upload"):
         token()  # a missing token is not a message that may have gone out
         n = s.get("msg_no", 0) + 1
@@ -331,7 +457,11 @@ def command(name, who, cmd):
         # last_ts is not moved here: poll skips the bot's own messages by author, and moving it would drop a
         # reply the human sent between the last poll and this post.
         # An upload answers with the file id, not the message ts, so only a post logs one.
-        log("sent", ch, text, r["ts"] if cmd == "post" else None)
+        # "read" is how far the human's messages were read; an upload gets "at", so that open can give it a day.
+        more = {"read": s.get("last_ts", "0")} if "seen_ts" in s else {}
+        if cmd == "upload":
+            more["at"] = time.time()
+        log("sent", ch, text, r["ts"] if cmd == "post" else None, **more)
         print(f"#{n} {r['ts']}")
     elif cmd in ("peek", "ack"):
         now = time.time()
@@ -350,7 +480,7 @@ def command(name, who, cmd):
                 cursor = max(cursor, m["ts"], key=float)
                 if from_user(m):
                     if float(m["ts"]) > float(seen):
-                        log("received", ch, m.get("text", ""), m["ts"])
+                        log("received", ch, m.get("text", ""), m["ts"], **reply_to(m))
                     print(json.dumps({"ts": m["ts"], "text": m.get("text", ""), **reply_to(m)}, ensure_ascii=False),
                           flush=True)
             s["seen_ts"] = max(seen, cursor, key=float)

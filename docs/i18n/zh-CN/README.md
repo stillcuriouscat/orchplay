@@ -65,6 +65,24 @@ Bot  #22 [Claude Code · billing] 收到：先跑测试环境，旧的那一列�
 
 前缀 `[Claude Code · billing]` 写明是哪个 agent 发的，在哪个项目目录里。
 
+### 还有什么没回
+
+`slack-dm open` 列出你还没回答的问题，和你发了但还没人回的消息。它只看自己的收发日志来算，不请求 Slack。接着上面的例子，假设你只回了 `20.1.A`，又多交代了一件事：
+
+```text
+$ slack-dm open
+Open questions:
+20.2  12-24  旧的那一列再留一周吗？ A) 留  B) 现在就删
+21.1  12-24  现在修，还是开一个 issue？ A) 现在修  B) 开 issue
+Messages from the user with no reply yet:
+12-24 15:02  20.1.A，另外看一下磁盘
+```
+
+- 回答写成 `20.1.A`、`20.1A` 或 `20.1 A`，大小写都行，一条消息里可以连着写好几个。`20A` 表示 #20 的每个问题都选 A。
+- 在消息的讨论串里回（同时发到频道）：消息只有一个问题时，回 `A` 就行；回 `1A 2B` 表示它的第 1、2 题。
+- 程序拿不准的都算没回。你用一句话回答了，或者这个问题已经作废，agent 用 `slack-dm close 21.1` 把它从单子上划掉。
+- 问题要靠行首的 `N.1` 认出来，所以一个问题单独写一行。
+
 ## 安装
 
 ```bash
@@ -224,6 +242,8 @@ S=~/.claude/skills/slack-dm/slack-dm
 printf '%s' "text with {N}.1 questions" | $S [--channel C] [--as NAME] post   # prints "#N <ts>"
 printf '%s' "note" | $S upload demo.mp4   # prints "#N <file id>"
 $S poll                                   # new replies as JSON lines, then marked read
+$S open                                   # questions with no answer, your messages with no reply
+$S close 20.1 21                          # take 20.1 and every question of #21 off that list
 $S watch --until '21:30'                  # keep polling, print a notice while replies wait (run it in the
                                           # background, e.g. Claude Code's Monitor; read them with poll)
 $S watch --until '21:30' --interval 30 --remind 600   # the defaults: poll every 30 s, repeat the notice every 600 s
@@ -250,7 +270,7 @@ slack-dm 的选项写在命令前面：`$S --channel C post`。`orch --help` 和
 ## slack-dm 是怎么工作的
 
 - `slack-dm`（bash）处理选项，再运行 `slack_dm.py`（Python），在本机，或者通过 ssh 把脚本送到服务器的标准输入。
-- 每个频道在状态目录里有一个状态文件（私信是 `state.json`，频道是 `state-<频道 ID>.json`）：消息计数、读到的时间戳、现在是谁在读。`dm.log` 记录收发的每条消息，一行一个 JSON：`kind`（`sent` 或 `received`）、`channel`、`text`，还有 `ts`，也就是 Slack 的消息时间戳（上传文件的那行没有）。配上你工作区的网址，`https://<workspace>.slack.com/archives/<频道>/p<去掉点的 ts>` 就是这条消息的链接。
+- 每个频道在状态目录里有一个状态文件（私信是 `state.json`，频道是 `state-<频道 ID>.json`）：消息计数、读到的时间戳、现在是谁在读、手工划掉的问题。`dm.log` 记录收发的每条消息，一行一个 JSON：`kind`（`sent` 或 `received`）、`channel`、`text`，还有 `ts`，也就是 Slack 的消息时间戳（上传文件的那行没有）。配上你工作区的网址，`https://<workspace>.slack.com/archives/<频道>/p<去掉点的 ts>` 就是这条消息的链接。另外给 `open` 用的：讨论串回复那行有 `reply_to`，发出的行有 `read`（发帖时你的消息读到了哪里），上传那行有 `at`（时间）。
 - **至少送达一次。** slack-dm 先打印新消息，再标成已读。如果中间断线，下一次 poll 会把同样的消息再给一遍。一次 poll 最多返回 50 条，从最早的开始；下一次 poll 返回剩下的。
 - **`poll` 和 `watch --once` 会把消息标成已读。** 一直运行的 `watch` 只打印 `SLACK UNREAD <n> …` 和该运行的 poll 命令，并且反复提醒，直到消息被读掉。
 - **只有你的消息算数。** 别人和 bot 发的消息，slack-dm 会跳过。
