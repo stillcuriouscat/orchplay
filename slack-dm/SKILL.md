@@ -16,8 +16,10 @@ The default is the bot's DM with the user. When another agent already uses the D
 
 `slack-dm` is in this skill's directory (normally `~/.claude/skills/slack-dm/`).
 
+Below, `$S` stands for `~/.claude/skills/slack-dm/slack-dm`. Write the path out in every command: an allow rule of Claude Code
+does not see through a variable, and would ask.
+
 ```bash
-S=~/.claude/skills/slack-dm/slack-dm
 printf '%s' "text" | $S post        # one message, prefixed "#N [Claude Code · <current dir name>]"; prints "#N <ts>"
 printf '%s' "note" | $S upload demo.mp4   # share a file (e.g. a demo video) with the note as its message; also numbered
 $S poll                             # the user's new messages, marked read: one JSON line {"ts","text"} each
@@ -26,6 +28,10 @@ $S watch [--until "2026-10-14 20:45"] [--interval 30] [--remind 600]
                                     # nothing marked read
 $S watch --once [--until "2026-10-14 20:45"]   # wait for messages, print them like poll, mark them read, exit
 $S channels                         # the channels the bot is in: {"id","name","private"} per line
+$S open                             # what still waits, worked out from the log without asking Slack: the
+                                    # questions with no answer (number, day, first line; oldest first) and
+                                    # the user's messages with no reply
+$S close 20.1 [21 ...]              # take a question (or all of a message) off that list
 $S --channel C get <ts>             # one message (top-level, or a thread reply also sent to the channel), read-only:
                                     # {"channel","ts","from_user","text","permalink"}; fails if there is none
 
@@ -104,9 +110,16 @@ prompt says: use the slack-dm skill, post an online message, watch until <absolu
 
 - `post` gives every message a number `#N`, counted per channel (the DM is one channel, whether you name it `dm` or by
   its ID) from 1. The counter lives in the state file; the command prints `#N <ts>`, so you never count yourself.
-- Number the questions in a message `N.1`, `N.2`, …; give options as A, B, C, D. The user can answer several
+- Number the questions in a message `N.1`, `N.2`, …, each at the start of its own line (`open` finds them there);
+  give options as A, B, C, D. The user can answer several
   messages in one reply, e.g. `20.3.A 21.1.B`. Map each answer back to its question before you act.
 - Refer to earlier messages by number, e.g. "see #18".
+- `open` counts `20.1.A`, `20.1A`, `20.1 A`, `20A` and `20 A` as answers (a letter after a space only when
+  punctuation, a number or the end of the line follows), and in the thread of a message also `A` (when it has one
+  question) or `1A 2B`. It does not guess: **an answer in words stays open until you `close` it**; do the
+  same for a question you withdraw or ask again under a new number. A message of the user stays listed until you
+  post after reading it. `open` sees only what `poll` or `watch` has fetched, so `poll` first. To remind the
+  user, post the lines of `open` again with their old numbers.
 - A number is never used twice. When Slack refuses a message, its number is free again. When Slack's answer does
   not arrive (a timeout, a dropped connection), the post fails with `#N may have been posted; the next message is
   #N+1`: the user may have #N, so do not resend it as is. Check the channel or ask, and if you resend, the text gets

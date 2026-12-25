@@ -43,7 +43,7 @@ Expected result: everything passes, with one skipped test.
 - `xfail`: known bugs, each with its reason in the `xfail` marker. Each one is `strict`: when the bug gets
   fixed, the test passes, and the run reports that as a failure. Then remove the marker. None is open at the moment.
 
-A clean run reads `235 passed, 1 skipped`.
+A clean run reads `294 passed, 1 skipped`.
 
 `test_a_post_slack_took_but_answered_too_late_keeps_its_number` waits out slack_dm.py's real 30-second limit on
 a Slack answer.
@@ -56,6 +56,7 @@ fix it guards (a random part in the upload copy's name) it fails most runs, not 
 | Test file | Entry point | Fakes |
 |---|---|---|
 | `tests/test_slack_dm.py` | `slack_dm.py` on stdin; the `slack-dm` wrapper | A local HTTP server that acts as the Slack Web API (`SLACK_DM_API` points at it); `ssh` that runs the remote command in a local `bash -c` (or `sh -c`, for a host whose login shell is not bash); `scp` that copies locally, or through a shell like scp's original protocol (the wrapper no longer calls it) |
+| `tests/test_slack_dm_open.py` | `slack-dm open` and `close`, on the log that real `post` and `peek` runs write | The fake Slack of `test_slack_dm.py` |
 | `tests/test_orch.py` | `orch/orch` | A recorder installed as `herdr`, `ssh` and `slack-dm` on `PATH`; it logs each call to `calls.jsonl` and answers from `responses.json`. For two orch runs at once, a herdr that keeps state instead (`STATEFUL_HERDR`) |
 | `tests/test_orch_collect_scroll.py` | `orch/orch collect` | A herdr that keeps the view's state: scrolled up until ctrl+End arrives, or stuck |
 | `tests/test_orch_tick.py` | `orchestrator/bin/orch-tick` under `bash` | `herdr` and `notify-send` recorders in `~/.local/bin`, with `PATH=/usr/bin:/bin` as under cron |

@@ -1,5 +1,23 @@
 {
+  "env": {
+    "SLACK_DM_CHANNEL": "#orchestrator",
+    "SLACK_DM_AS": "Orchestrator · orchestrator"
+  },
   "permissions": {
-    "allow": ["Edit(reflect/**)"]
+    "allow": [
+      "Bash(~/.claude/skills/slack-dm/slack-dm *)",
+      "Bash(~/.claude/skills/orch/orch *)",
+      "Read(~/code/**)",
+      "Edit(todo.md)",
+      "Edit(reflect/**)",
+      "Edit(handoffs/**)",
+      "Edit(CLAUDE.md)"
+    ],
+    "deny": ["AskUserQuestion"]
+  },
+  "hooks": {
+    "PermissionRequest": [
+      {"hooks": [{"type": "command", "command": "~/.claude/skills/orch/refuse"}]}
+    ]
   }
 }

@@ -21,7 +21,7 @@ DOCS = [README, ROOT / "docs/testing.md", ROOT / "docs/troubleshooting.md", ROOT
         ROOT / "slack-dm/SKILL.md", ROOT / "orchestrator/CLAUDE.template.md"]
 # Flags the docs name that belong to other programs (docker, ssh, herdr, grep, Claude Code), not to orchplay.
 OTHER_PROGRAMS_FLAGS = {"--network", "--cap-drop", "--read-only", "--source", "--line-buffered", "--model",
-                        "--effort", "--lines", "--json", "--timeout", "--version"}
+                        "--effort", "--lines", "--json", "--timeout", "--version", "--oneline", "--short"}
 
 
 def text(path):
@@ -44,10 +44,11 @@ def inline_spans(doc):
 
 
 def invocations(doc, var, name):
-    """What follows each `$var ` in a code block, or `name ` at the start of an inline code span."""
+    """What follows each `$var ` or installed path in a code block, or `name ` at the start of an inline code span."""
     found = []
     for line in code_lines(doc):
-        found += [line[m.end():] for m in re.finditer(re.escape(f"${var} "), line)]
+        found += [re.sub(r"<<'END'$|\\$", "", line[m.end():])
+                  for m in re.finditer(rf"\${var} |^ *~/\.claude/skills/{name}/{name} ", line)]
     found += [s[len(name) + 1:] for s in inline_spans(doc) if s.startswith(f"{name} ")]
     return found
 
@@ -66,6 +67,8 @@ def parse(rest, value_opts):
         else:
             command = words[i]
             break
+    if command == "git":
+        flags = []  # git's own
     if command and (command.startswith("<") or command == "..."):
         command = None  # a placeholder such as "<any of the above>"
     return command, flags
@@ -217,6 +220,26 @@ def test_crontab_example_matches_the_routines_table_and_its_script_exists():
     table = set(re.findall(r"^\| (\d\d:\d\d) \| `([\w-]+)` \|", text(ROOT / "orchestrator/CLAUDE.template.md"), re.M))
     assert cron == table
     assert "/path/to/checkout" in text(README)  # the README tells what to replace it with
+
+
+def test_the_orchestrators_settings_let_its_guides_commands_run_and_refuse_the_rest():
+    # Without these rules, or with a command written another way (`S=...; $S post`), Claude Code asks for permission in
+    # its Manual mode; at 14:00 or at night nobody answers, and everything stops there.
+    settings = json.loads(text(ROOT / "orchestrator/settings.json"))
+    allowed = [re.fullmatch(r"Bash\((.*) \*\)", rule).group(1) for rule in settings["permissions"]["allow"]
+               if rule.startswith("Bash(")]
+    blocks = re.findall(r"```bash\n(.*?)```", text(ROOT / "orchestrator/CLAUDE.template.md"), re.S)
+    commands = [line.strip() for block in blocks for line in re.sub(r"(<<'END'\n).*?\n\s*END\n", r"\1", block,
+                                                                     flags=re.S).splitlines()]
+    commands = [c for c in commands if c]
+    assert len(commands) >= 10
+    assert [c for c in commands if not c.startswith(tuple(f"{a} " for a in allowed))] == []
+    assert all((ROOT / a.replace("~/.claude/skills/", "")).is_file() for a in allowed)
+    [group] = settings["hooks"]["PermissionRequest"]
+    hook = ROOT / group["hooks"][0]["command"].replace("~/.claude/skills/", "")
+    out = json.loads(subprocess.run([str(hook)], capture_output=True, text=True, check=True).stdout)
+    assert out["hookSpecificOutput"]["hookEventName"] == "PermissionRequest"
+    assert out["hookSpecificOutput"]["decision"]["behavior"] == "deny"
 
 
 def test_the_orchestrator_guide_works_as_copied():

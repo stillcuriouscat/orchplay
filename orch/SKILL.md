@@ -8,8 +8,10 @@ description: The orchestrator's tool for coding agents in Herdr - one command to
 `orch` is a thin script around the `herdr` CLI (Python standard library only). The fixed steps live in the script;
 each call only gives what changes (project, name, task).
 
+Below, `$O` stands for `~/.claude/skills/orch/orch`. Write the path out in every command: an allow rule of Claude Code
+does not see through a variable, and would ask.
+
 ```bash
-O=~/.claude/skills/orch/orch
 $O status [--json]                    # every agent: state, pane, name, kind, workspace, title; blocked first
 $O dispatch --project ~/code/X --name x-fix --prompt "task"      # or --prompt-file F
     # more dispatch options: --kind claude|codex|omp, --model M, --effort low|medium|high|xhigh|max,
@@ -18,6 +20,7 @@ $O prompt x-fix "follow-up"           # another task for a running agent
 $O collect x-fix [y-fix ...] [--slack] [--timeout SEC] [--lines N]
 $O ctx x-fix                          # the agent's context usage (a percentage)
 $O retire x-fix [--timeout SEC]       # /handoff -> check the new HANDOVER file -> close the agent's pane
+$O git ~/code/X log --oneline -5      # look at a repository here: log, status, diff or show; nothing that writes
 $O --machine LABEL <any of the above> # the same for agents on a machine saved in Herdr (`herdr machine list`)
 ```
 

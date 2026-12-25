@@ -100,6 +100,30 @@ Bot  #22 [Claude Code · billing] Got it: staging first and keep the column (20.
 
 The prefix `[Claude Code · billing]` says which agent wrote it and in which project directory.
 
+### What is still waiting
+
+`slack-dm open` lists the questions you have not answered and the messages you sent that got no reply. It works them
+out from its own log and does not ask Slack, so it knows what `poll` or `watch` has fetched. After the example
+above, say you answer only `20.1.A` and ask for one more thing:
+
+```text
+$ slack-dm open
+Open questions:
+20.2  12-24  Keep the old column for a week? A) yes  B) drop it now
+21.1  12-24  Fix it now or open an issue? A) fix now  B) issue
+Messages from the user with no reply yet:
+12-24 15:02  20.1.A, and check the disk too
+```
+
+- An answer is `20.1.A`, `20.1A` or `20.1 A`, in either case, several in one message if you like. `20A` or `20 A`
+  answers every question of #20 with A. A letter after a space counts only when punctuation, another number or the
+  end of the line follows it: `20 a few things` answers nothing.
+- In a reply to the thread (also sent to the channel), `A` answers a message that has one question, and `1A 2B`
+  answer its questions 1 and 2.
+- What the program cannot be sure of stays open. When you answer in your own words, or a question no longer matters,
+  the agent takes it off the list: `slack-dm close 21.1`.
+- A question is found where `N.1` starts a line, so write each on its own line.
+
 ## Install
 
 ```bash
@@ -229,8 +253,8 @@ The default paths follow `XDG_CONFIG_HOME` and `XDG_STATE_HOME` when those are s
    cp ~/code/orchplay/orchestrator/CLAUDE.template.md ~/code/orchestrator/CLAUDE.md
    cp ~/code/orchplay/orchestrator/settings.json ~/code/orchestrator/.claude/settings.json
    ```
-   The guide works as it is. Write your own standards into it when you like. `settings.json` lets the orchestrator
-   write its notes in `reflect/` without asking, so that no permission question waits for you at night.
+   The guide works as it is. Write your own standards into it when you like. `settings.json` keeps the orchestrator
+   from stopping at a permission question while you are away ([what it may do](#what-the-orchestrator-may-do)).
 3. In Slack, create `#orchestrator` and invite the bot.
 4. Start the orchestrator in Herdr under the agent name `orchestrator`, for example:
    ```bash
@@ -247,6 +271,17 @@ The default paths follow `XDG_CONFIG_HOME` and `XDG_STATE_HOME` when those are s
    `orch-tick` and `orch-refresh` log to `~/.local/state/orchestrator/tick.log`.
 6. Before `orch retire` closes an agent, the agent writes a handoff file, `handoffs/HANDOVER_<time>.md`, in its
    project. To keep these files out of git, add `handoffs/` to the project's `.gitignore`.
+
+### What the orchestrator may do
+
+Its `.claude/settings.json` lets it run `slack-dm` and `orch`, read your projects under `~/code`, and write its own
+files: `todo.md`, `reflect/`, `handoffs/` and its guide, `CLAUDE.md`. When something else would stop at a permission
+question, the settings refuse it and the orchestrator goes on: with nobody there to say yes, one question would hold up
+everything. To let it do more, add a rule to `permissions.allow`.
+
+The agents it starts have the permissions of your own Claude Code. In auto mode, which Claude Code 2.1.283 and newer
+start in, they work without asking. In Manual mode an agent stops at its first edit and waits for you; to change that,
+set `"permissions": {"defaultMode": "auto"}` in `~/.claude/settings.json`.
 
 ### The nightly refresh
 
@@ -277,10 +312,8 @@ Nothing is cleared unless the handoff was written. A permission question that on
 minutes, then `orch-refresh` refuses it (Esc). When the orchestrator is still busy at 08:00, or a step fails,
 `orch-refresh` stops, says why in `tick.log` and shows a desktop notification; the next morning report says it too.
 
-If you set up the orchestrator before this was added: copy `settings.json` as in step 2 (if you already have a
-`.claude/settings.json` there, add `"Edit(reflect/**)"` to its `permissions.allow` instead), add the `reflect` and
-`start` rows and the "Reflect" section of `CLAUDE.template.md` to your `CLAUDE.md`, and add the `orch-refresh` line of
-`orchestrator/crontab.example` with `crontab -e`.
+If you set up the orchestrator before this was added: do step 2 again and put your own changes back into both files,
+then add the `orch-refresh` line of `orchestrator/crontab.example` with `crontab -e`.
 
 ### orch settings
 
@@ -309,6 +342,8 @@ S=~/.claude/skills/slack-dm/slack-dm
 printf '%s' "text with {N}.1 questions" | $S [--channel C] [--as NAME] post   # prints "#N <ts>"
 printf '%s' "note" | $S upload demo.mp4   # prints "#N <file id>"
 $S poll                                   # new replies as JSON lines, then marked read
+$S open                                   # questions with no answer, your messages with no reply
+$S close 20.1 21                          # take 20.1 and every question of #21 off that list
 $S watch --until '21:30'                  # keep polling, print a notice while replies wait (run it in the
                                           # background, e.g. Claude Code's Monitor; read them with poll)
 $S watch --until '21:30' --interval 30 --remind 600   # the defaults: poll every 30 s, repeat the notice every 600 s
@@ -327,6 +362,7 @@ $O prompt app-fix "Also add a regression test"
 $O collect app-fix --slack                # also: --timeout SEC (default 1500), --lines N (default 20)
 $O ctx app-fix                            # context usage in percent
 $O retire app-fix                         # also: --timeout SEC to wait for /handoff (default 900)
+$O git ~/code/app log --oneline -5       # look at a repository: log, status, diff or show, nothing that writes
 $O --machine build-box status             # the same on a saved Herdr machine (`herdr machine list`)
 ```
 
@@ -338,10 +374,12 @@ explains its error message.
 
 - `slack-dm` (bash) parses options and runs `slack_dm.py` (Python), here or over ssh with the script on stdin.
 - Each channel has a state file in the state directory (`state.json` for the DM, `state-<channel ID>.json` for a
-  channel): the message counter, the timestamp read up to, and the current poller. `dm.log` records every message
-  sent and received, one JSON line each: `kind` (`sent` or `received`), `channel`, `text`, and `ts`, the Slack
-  message ts (an upload's line has none). With your workspace's URL,
-  `https://<workspace>.slack.com/archives/<channel>/p<ts without the dot>` links to the message.
+  channel): the message counter, the timestamp read up to, the current poller, and the questions closed by hand.
+  `dm.log` records every message sent and received, one JSON line each: `kind` (`sent` or `received`), `channel`,
+  `text`, and `ts`, the Slack message ts (an upload's line has none). With your workspace's URL,
+  `https://<workspace>.slack.com/archives/<channel>/p<ts without the dot>` links to the message. For `open`, a thread
+  reply's line also has `reply_to`, a sent line has `read` (how far your messages had been read), and an upload's
+  line has `at` (the time).
 - **At-least-once delivery.** slack-dm prints the new messages first and marks them read after that. If the
   connection drops in between, the next poll returns the same messages again. A poll returns at most 50 messages,
   the oldest first; the next poll returns the rest.

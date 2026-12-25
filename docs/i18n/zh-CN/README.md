@@ -76,6 +76,24 @@ Bot  #22 [Claude Code · billing] 收到：先跑测试环境，旧的那一列�
 
 前缀 `[Claude Code · billing]` 写明是哪个 agent 发的，在哪个项目目录里。
 
+### 还有什么没回
+
+`slack-dm open` 列出你还没回答的问题，和你发了但还没人回的消息。它只看自己的收发日志来算，不请求 Slack，所以只知道 `poll` 或 `watch` 取到过的消息。接着上面的例子，假设你只回了 `20.1.A`，又多交代了一件事：
+
+```text
+$ slack-dm open
+Open questions:
+20.2  12-24  旧的那一列再留一周吗？ A) 留  B) 现在就删
+21.1  12-24  现在修，还是开一个 issue？ A) 现在修  B) 开 issue
+Messages from the user with no reply yet:
+12-24 15:02  20.1.A，另外看一下磁盘
+```
+
+- 回答写成 `20.1.A`、`20.1A` 或 `20.1 A`，大小写都行，一条消息里可以连着写好几个。`20A` 或 `20 A` 表示 #20 的每个问题都选 A。字母前面有空格时，字母后面要是标点、另一个编号或行尾才算：`20 a few things` 不算回答。
+- 在消息的讨论串里回（同时发到频道）：消息只有一个问题时，回 `A` 就行；回 `1A 2B` 表示它的第 1、2 题。
+- 程序拿不准的都算没回。你用一句话回答了，或者这个问题已经作废，agent 用 `slack-dm close 21.1` 把它从单子上划掉。
+- 问题要靠行首的 `N.1` 认出来，所以一个问题单独写一行。
+
 ## 安装
 
 ```bash
@@ -196,7 +214,7 @@ orchplay 只装在你的机器上：每次调用时，外层脚本通过 ssh 把
    cp ~/code/orchplay/orchestrator/CLAUDE.template.md ~/code/orchestrator/CLAUDE.md
    cp ~/code/orchplay/orchestrator/settings.json ~/code/orchestrator/.claude/settings.json
    ```
-   这份指南原样就能用。以后想写自己的标准，直接写进去。`settings.json` 让总管往 `reflect/` 里记笔记时不用问你，夜里就不会有权限确认框等着。
+   这份指南原样就能用。以后想写自己的标准，直接写进去。有了 `settings.json`，你不在的时候总管不会停在权限确认框上（[总管可以做什么](#总管可以做什么)）。
 3. 在 Slack 里建 `#orchestrator` 频道，邀请 bot。
 4. 在 Herdr 里启动总管，agent 名字用 `orchestrator`，例如：
    ```bash
@@ -211,6 +229,12 @@ orchplay 只装在你的机器上：每次调用时，外层脚本通过 ssh 把
    ```
    `orch-tick` 和 `orch-refresh` 的日志在 `~/.local/state/orchestrator/tick.log`。
 6. `orch retire` 关掉一个 agent 之前，agent 会在项目里写一份交接文件 `handoffs/HANDOVER_<时间>.md`。不想让这些文件进 git，就把 `handoffs/` 加进那个项目的 `.gitignore`。
+
+### 总管可以做什么
+
+总管目录里的 `.claude/settings.json` 准许它：运行 `slack-dm` 和 `orch`；读 `~/code` 下面你的项目；写它自己的文件，也就是 `todo.md`、`reflect/`、`handoffs/` 和它的指南 `CLAUDE.md`。别的操作要是会弹出权限确认框，就直接拒绝，总管接着干别的：没人在电脑前点“同意”，一个确认框就会让所有事停下。想让它多做一些，就在 `permissions.allow` 里加一条规则。
+
+总管启动的 agent，权限和你自己的 Claude Code 一样。Claude Code 2.1.283 和更新的版本一启动就是 auto 模式，agent 干活不用问。在 Manual 模式下，agent 第一次改文件就会停下等你；要改的话，在 `~/.claude/settings.json` 里写 `"permissions": {"defaultMode": "auto"}`。
 
 ### 夜间清理
 
@@ -234,7 +258,7 @@ You  31.1.A 31.2.B
 
 交接没写出来就绝不清空。这几步里要是弹出权限确认框，等 5 分钟没人点，`orch-refresh` 就按 Esc 拒绝掉。到 08:00 总管还在忙，或者某一步失败，`orch-refresh` 就停下，把原因写进 `tick.log`，弹一个桌面通知；第二天的早报也会说。
 
-如果你在这个功能加进来之前就配好了总管：照第 2 步拷 `settings.json`（那里已经有 `.claude/settings.json` 的话，不要盖掉，只把 `"Edit(reflect/**)"` 加进它的 `permissions.allow`），把 `CLAUDE.template.md` 里的 `reflect`、`start` 两行和 “Reflect” 一节加进你的 `CLAUDE.md`，再用 `crontab -e` 加上 `orchestrator/crontab.example` 里 `orch-refresh` 那一行。
+如果你在这个功能加进来之前就配好了总管：把第 2 步再做一遍，把你自己改过的地方补回这两个文件，再用 `crontab -e` 加上 `orchestrator/crontab.example` 里 `orch-refresh` 那一行。
 
 ### orch 的设置
 
@@ -260,6 +284,8 @@ S=~/.claude/skills/slack-dm/slack-dm
 printf '%s' "text with {N}.1 questions" | $S [--channel C] [--as NAME] post   # prints "#N <ts>"
 printf '%s' "note" | $S upload demo.mp4   # prints "#N <file id>"
 $S poll                                   # new replies as JSON lines, then marked read
+$S open                                   # questions with no answer, your messages with no reply
+$S close 20.1 21                          # take 20.1 and every question of #21 off that list
 $S watch --until '21:30'                  # keep polling, print a notice while replies wait (run it in the
                                           # background, e.g. Claude Code's Monitor; read them with poll)
 $S watch --until '21:30' --interval 30 --remind 600   # the defaults: poll every 30 s, repeat the notice every 600 s
@@ -278,6 +304,7 @@ $O prompt app-fix "Also add a regression test"
 $O collect app-fix --slack                # also: --timeout SEC (default 1500), --lines N (default 20)
 $O ctx app-fix                            # context usage in percent
 $O retire app-fix                         # also: --timeout SEC to wait for /handoff (default 900)
+$O git ~/code/app log --oneline -5       # look at a repository: log, status, diff or show, nothing that writes
 $O --machine build-box status             # the same on a saved Herdr machine (`herdr machine list`)
 ```
 
@@ -286,7 +313,7 @@ slack-dm 的选项写在命令前面：`$S --channel C post`。`orch --help` 和
 ## slack-dm 是怎么工作的
 
 - `slack-dm`（bash）处理选项，再运行 `slack_dm.py`（Python），在本机，或者通过 ssh 把脚本送到服务器的标准输入。
-- 每个频道在状态目录里有一个状态文件（私信是 `state.json`，频道是 `state-<频道 ID>.json`）：消息计数、读到的时间戳、现在是谁在读。`dm.log` 记录收发的每条消息，一行一个 JSON：`kind`（`sent` 或 `received`）、`channel`、`text`，还有 `ts`，也就是 Slack 的消息时间戳（上传文件的那行没有）。配上你工作区的网址，`https://<workspace>.slack.com/archives/<频道>/p<去掉点的 ts>` 就是这条消息的链接。
+- 每个频道在状态目录里有一个状态文件（私信是 `state.json`，频道是 `state-<频道 ID>.json`）：消息计数、读到的时间戳、现在是谁在读、手工划掉的问题。`dm.log` 记录收发的每条消息，一行一个 JSON：`kind`（`sent` 或 `received`）、`channel`、`text`，还有 `ts`，也就是 Slack 的消息时间戳（上传文件的那行没有）。配上你工作区的网址，`https://<workspace>.slack.com/archives/<频道>/p<去掉点的 ts>` 就是这条消息的链接。另外给 `open` 用的：讨论串回复那行有 `reply_to`，发出的行有 `read`（发帖时你的消息读到了哪里），上传那行有 `at`（时间）。
 - **至少送达一次。** slack-dm 先打印新消息，再标成已读。如果中间断线，下一次 poll 会把同样的消息再给一遍。一次 poll 最多返回 50 条，从最早的开始；下一次 poll 返回剩下的。
 - **`poll` 和 `watch --once` 会把消息标成已读。** 一直运行的 `watch` 只打印 `SLACK UNREAD <n> …` 和该运行的 poll 命令，并且反复提醒，直到消息被读掉。
 - **只有你的消息算数。** 别人和 bot 发的消息，slack-dm 会跳过。
