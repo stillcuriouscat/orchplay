@@ -67,6 +67,21 @@ def test_open_lists_each_question_with_its_day_and_first_line_oldest_first(chat)
                                      f"2.1  {day}  Fix it now or open an issue? A) fix  B) issue"]
 
 
+def test_open_keeps_the_options_written_under_a_question(chat):
+    # The guide writes the options under the question. A reminder is these lines posted again (slack-dm/SKILL.md),
+    # so a list without them asks a question the user cannot answer.
+    chat.bot("[Orchestrator · x] Two things about reports.\n\n"
+             "{N}.1 When should I write?\nA) as each piece is done (recommended)\nB) only in the reports\n\n"
+             "{N}.2 The login test fails 1 time in 5.\n  A) wait longer  B) leave it\n"
+             "A day of logs is kept, nothing else changes.")
+    assert run(chat.slack, "open").stdout.splitlines() == ["Open questions:",
+                                                           "1.1  01-01  When should I write?",
+                                                           "    A) as each piece is done (recommended)",
+                                                           "    B) only in the reports",
+                                                           "1.2  01-01  The login test fails 1 time in 5.",
+                                                           "    A) wait longer  B) leave it"]
+
+
 def test_nothing_open(chat):
     assert run(chat.slack, "open").stdout == "Nothing open.\n"
     chat.bot("[Claude Code · billing] Started. Needs python 3.8, 1.5 GB of disk.")

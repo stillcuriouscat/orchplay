@@ -307,18 +307,28 @@ def answered(text, thread, asked):
     return [q for q in asked if q in refs or q.split(".")[0] in refs]
 
 
+# A line under a question that starts with an option: "A) ...", "  B) ...", "• C） ...".
+OPTION = re.compile(r"[\s•\-*_>]*[A-D][)）]")
+
+
 def questions_in(text):
-    """{id: first line} of the questions in a message slack-dm sent. "<its number>.<k>" asks a question at the start
-    of a line. After the end of a sentence it does only as the next k, so "needs python 3.8" in #3 asks nothing."""
+    """{id: first line, with the option lines written under it} of the questions in a message slack-dm sent.
+    "<its number>.<k>" asks a question at the start of a line. After the end of a sentence it does only as the next k,
+    so "needs python 3.8" in #3 asks nothing."""
     head = re.match(r"(?:<@\w+>\s*)?#(\d+) (?:\[[^\]\n]* · [^\]\n]*\]\s*)?", text)
     if not head:
         return {}
-    found = {}
+    found, body = {}, text[head.end():]
     pattern = (r"(^[\s•\-*_>]*|[.?!:][ \t]+|[。？！：][ \t]*)\*?%s\.(\d{1,2})(?![0-9A-Za-z])"
                r"(?=\*?[.:：、)）]?\s*(.*))" % head.group(1))
-    for q in re.finditer(pattern, text[head.end():], re.M):
+    for q in re.finditer(pattern, body, re.M):
         if not q.group(1).strip(" \t\r\n•-*_>") or int(q.group(2)) == len(found) + 1:
-            found.setdefault(f"{head.group(1)}.{q.group(2)}", q.group(3).strip())
+            lines = [q.group(3).strip()]
+            for line in body[q.end(3):].split("\n")[1:]:
+                if not OPTION.match(line):
+                    break
+                lines.append("    " + line.strip())
+            found.setdefault(f"{head.group(1)}.{q.group(2)}", "\n".join(lines))
     return found
 
 
@@ -362,8 +372,9 @@ def what_was_asked(ch, m):
 
 
 def waiting(ch, s):
-    """({id: (when asked, first line)}, [(ts, text)], ids): the questions with no answer, oldest first; the human's
-    messages with no reply: all but those a later post was written after reading; every question ever asked."""
+    """({id: (when asked, first line and options)}, [(ts, text)], ids): the questions with no answer, oldest first;
+    the human's messages with no reply: all but those a later post was written after reading; every question ever
+    asked."""
     asked, unanswered, ever = {}, [], []
     for e in entries(ch):
         if e["kind"] == "sent":
